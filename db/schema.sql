@@ -41,7 +41,9 @@ CREATE TABLE heart_rate_consents (
   user_id        uuid NOT NULL REFERENCES users ON DELETE CASCADE,
   policy_version text NOT NULL,
   granted_at     timestamptz NOT NULL DEFAULT now(),
-  revoked_at     timestamptz CHECK (revoked_at >= granted_at)
+  revoked_at     timestamptz CHECK (revoked_at >= granted_at),
+  superseded     boolean NOT NULL DEFAULT false, -- true なら撤回ではなく、新しい版への同意で終わった
+  CHECK (NOT superseded OR revoked_at IS NOT NULL)
 );
 CREATE UNIQUE INDEX heart_rate_consents_active
   ON heart_rate_consents (user_id) WHERE revoked_at IS NULL;
@@ -210,7 +212,7 @@ END $$;
 CREATE TRIGGER heart_rate_require_consent BEFORE INSERT OR UPDATE ON heart_rate_series
   FOR EACH ROW EXECUTE FUNCTION require_heart_rate_consent();
 
--- 同意を撤回すると、保存済みの心拍数をすべて消す
+-- 同意を撤回すると、保存済みの心拍数をすべて消す。新しい版に同意し直したときは残す
 CREATE FUNCTION purge_heart_rate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   DELETE FROM heart_rate_series h USING runs r
@@ -218,7 +220,7 @@ BEGIN
   RETURN NULL;
 END $$;
 CREATE TRIGGER consents_purge_heart_rate AFTER UPDATE OF revoked_at ON heart_rate_consents
-  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL AND NOT NEW.superseded)
   EXECUTE FUNCTION purge_heart_rate();
 
 COMMIT;

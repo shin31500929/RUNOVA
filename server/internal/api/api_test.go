@@ -175,6 +175,12 @@ func (e *env) login(who string) login {
 	return login{tk["access_token"].(string), tk["refresh_token"].(string), got["me"].(object)["id"].(string)}
 }
 
+func (e *env) consent(u login, version string) object {
+	e.t.Helper()
+	st, got := e.json("PUT", "/v1/me/consents/heart-rate", u.access, object{"policy_version": version})
+	return e.want(200, "", st, got)
+}
+
 func sampleRun(revision int) object {
 	return object{
 		"revision": revision, "primary_device": "watch",
@@ -199,7 +205,7 @@ func sampleRun(revision int) object {
 func TestLoginSaveHistory(t *testing.T) {
 	e := newEnv(t)
 	u := e.login("a")
-	e.exec(`INSERT INTO heart_rate_consents (user_id, policy_version) VALUES ($1, '1')`, u.userID)
+	e.consent(u, "1")
 	id := uuid.NewString()
 
 	st, got := e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(1))
@@ -270,7 +276,10 @@ func TestDeletedDataStaysDeleted(t *testing.T) {
 	id := uuid.NewString()
 	st, got := e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(1))
 	e.want(201, "", st, got)
-	e.exec(`UPDATE runs SET gps_deleted_at = now()`)
+	for range 2 { // 削除済みでも同じ応答
+		st, got = e.json("DELETE", "/v1/runs/"+id+"/gps", u.access, nil)
+		e.want(204, "", st, got)
+	}
 	for _, revision := range []int{1, 2} {
 		st, got = e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(revision))
 		e.want(200, "", st, got)
@@ -281,7 +290,16 @@ func TestDeletedDataStaysDeleted(t *testing.T) {
 	if e.count(`SELECT count(*) FROM gps_segments`) != 0 || e.count(`SELECT count(*) FROM run_scores`) != 1 {
 		t.Error("GPSログだけが消えた状態になっていない")
 	}
-	e.exec(`DELETE FROM runs WHERE id = $1`, id)
+	st, got = e.json("GET", "/v1/runs/"+id, u.access, nil)
+	if e.want(200, "", st, got); got["gps_deleted_at"] == nil || got["score"] == nil {
+		t.Errorf("detail = %v", got)
+	}
+	for range 2 {
+		st, got = e.json("DELETE", "/v1/runs/"+id, u.access, nil)
+		e.want(204, "", st, got)
+	}
+	st, got = e.json("DELETE", "/v1/runs/"+id+"/gps", u.access, nil)
+	e.want(404, "not_found", st, got)
 	st, got = e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(3))
 	e.want(410, "run_deleted", st, got)
 	st, got = e.json("GET", "/v1/runs/"+id, u.access, nil)
@@ -298,6 +316,17 @@ func TestOtherUsersAreIsolated(t *testing.T) {
 	e.want(404, "not_found", st, got)
 	st, got = e.json("PUT", path, b.access, sampleRun(9))
 	e.want(409, "run_id_unavailable", st, got)
+	for _, p := range []string{path, path + "/gps", "/v1/runs/" + uuid.NewString()} {
+		st, got = e.json("DELETE", p, b.access, nil)
+		e.want(404, "not_found", st, got)
+	}
+	if e.count(`SELECT count(*) FROM gps_segments`) != 1 {
+		t.Error("他人の記録を消せてしまった")
+	}
+	st, got = e.json("DELETE", path, a.access, nil)
+	e.want(204, "", st, got)
+	st, got = e.json("DELETE", path, b.access, nil)
+	e.want(404, "not_found", st, got)
 	st, got = e.json("GET", "/v1/runs", b.access, nil)
 	if e.want(200, "", st, got); fmt.Sprint(got["items"]) != "[]" {
 		t.Errorf("items = %v", got["items"])
@@ -479,19 +508,23 @@ func TestConcurrentRequests(t *testing.T) {
 	// 保存・走行の削除・同意の撤回が重なっても、消したものは残らず、サーバーエラーも出ない
 	for range 15 {
 		clear(statuses)
-		e.exec(`INSERT INTO heart_rate_consents (user_id, policy_version) VALUES ($1, '1')`, u.userID)
+		e.consent(u, "1")
 		kept, gone := uuid.NewString(), uuid.NewString()
 		for _, id := range []string{kept, gone} {
 			st, got := e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(1))
 			e.want(201, "", st, got)
 		}
 		parallel(func(i int) {
-			var err error
 			switch i {
 			case 5:
-				_, err = e.db.Exec(context.Background(), `DELETE FROM runs WHERE id = $1`, gone)
+				st, _ := e.json("DELETE", "/v1/runs/"+gone, u.access, nil)
+				record(st)
 			case 6:
-				_, err = e.db.Exec(context.Background(), `UPDATE heart_rate_consents SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL`)
+				st, _ := e.json("DELETE", "/v1/me/consents/heart-rate", u.access, nil)
+				record(st)
+			case 7:
+				st, _ := e.json("DELETE", "/v1/runs/"+kept+"/gps", u.access, nil)
+				record(st)
 			default:
 				id := kept
 				if i%2 == 0 {
@@ -500,11 +533,8 @@ func TestConcurrentRequests(t *testing.T) {
 				st, _ := e.json("PUT", "/v1/runs/"+id, u.access, sampleRun(i+2))
 				record(st)
 			}
-			if err != nil {
-				t.Error(err)
-			}
 		})
-		if statuses[500] != 0 {
+		if statuses[500] != 0 || statuses[204] != 3 {
 			t.Fatalf("statuses = %v", statuses)
 		}
 		if e.count(`SELECT count(*) FROM runs WHERE id = $1`, gone) != 0 {
@@ -512,6 +542,9 @@ func TestConcurrentRequests(t *testing.T) {
 		}
 		if e.count(`SELECT count(*) FROM heart_rate_series`) != 0 {
 			t.Fatal("同意の撤回後に心拍数が残った")
+		}
+		if e.count(`SELECT count(*) FROM gps_segments WHERE run_id = $1`, kept) != 0 {
+			t.Fatal("削除したGPSログが復活した")
 		}
 	}
 }
@@ -532,5 +565,89 @@ func TestTwoHourRun(t *testing.T) {
 	t.Logf("2時間分の保存: %v", time.Since(start))
 	if e.count(`SELECT ST_NPoints(path) FROM gps_segments`) != n {
 		t.Error("点の数が違う")
+	}
+}
+
+func TestHeartRateConsent(t *testing.T) {
+	e := newEnv(t)
+	u, other := e.login("a"), e.login("b")
+	path := "/v1/runs/" + uuid.NewString()
+	heartRates := func() int { return e.count(`SELECT count(*) FROM heart_rate_series`) }
+
+	// 同意する前の分は保存せず、同意後に版を上げて送ると保存する
+	st, got := e.json("PUT", path, u.access, sampleRun(1))
+	e.want(201, "", st, got)
+	if !strings.Contains(fmt.Sprint(got["skipped"]), "consent_required") || heartRates() != 0 {
+		t.Fatalf("skipped = %v", got["skipped"])
+	}
+	first := e.consent(u, "1")
+	st, got = e.json("PUT", path, u.access, sampleRun(2))
+	if e.want(200, "", st, got); heartRates() != 1 {
+		t.Fatal("同意後に心拍数が保存されない")
+	}
+	e.consent(other, "1")
+	st, got = e.json("PUT", "/v1/runs/"+uuid.NewString(), other.access, sampleRun(1))
+	e.want(201, "", st, got)
+
+	if again := e.consent(u, "1"); again["granted_at"] != first["granted_at"] {
+		t.Error("同じ版への再送で同意日時が変わった")
+	}
+	// 規約の新しい版に同意し直しても、心拍数は残る
+	e.consent(u, "2")
+	st, got = e.json("GET", "/v1/me", u.access, nil)
+	if c := e.want(200, "", st, got)["heart_rate_consent"].(object); c["policy_version"] != "2" || heartRates() != 2 {
+		t.Errorf("consent = %v, heart rates = %d", c, heartRates())
+	}
+
+	for range 2 { // 撤回済みでも同じ応答
+		st, got = e.json("DELETE", "/v1/me/consents/heart-rate", u.access, nil)
+		e.want(204, "", st, got)
+	}
+	if heartRates() != 1 {
+		t.Error("撤回した本人の心拍数だけが消えていない")
+	}
+	st, got = e.json("GET", path, u.access, nil)
+	if e.want(200, "", st, got); got["avg_bpm"] != nil || got["score"] == nil {
+		t.Errorf("detail = %v", got)
+	}
+	st, got = e.json("GET", "/v1/me", u.access, nil)
+	if e.want(200, "", st, got); got["heart_rate_consent"] != nil {
+		t.Errorf("consent = %v", got["heart_rate_consent"])
+	}
+	if n := e.count(`SELECT count(*) FROM heart_rate_consents WHERE user_id = $1`, u.userID); n != 2 {
+		t.Errorf("同意の履歴が%d件", n)
+	}
+	for _, v := range []string{"", strings.Repeat("あ", 51), "a\x00"} {
+		st, got = e.json("PUT", "/v1/me/consents/heart-rate", u.access, object{"policy_version": v})
+		e.want(400, "invalid_request", st, got)
+	}
+}
+
+// 版の更新と走行の保存が重なっても、同意があるのに心拍数を落とさない。
+func TestConsentUpgradeDuringUpload(t *testing.T) {
+	e := newEnv(t)
+	u := e.login("a")
+	e.consent(u, "0")
+	for round := range 20 {
+		var wg sync.WaitGroup
+		for i := range 12 {
+			wg.Go(func() {
+				if i%4 == 0 {
+					st, got := e.json("PUT", "/v1/me/consents/heart-rate", u.access, object{"policy_version": fmt.Sprint(round + 1)})
+					if st != 200 {
+						t.Errorf("consent: %d %v", st, got)
+					}
+					return
+				}
+				st, got := e.json("PUT", "/v1/runs/"+uuid.NewString(), u.access, sampleRun(1))
+				if st != 201 || fmt.Sprint(got["skipped"]) != "[]" {
+					t.Errorf("put: %d %v", st, got)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	if e.count(`SELECT count(*) FROM heart_rate_series`) != 180 || e.count(`SELECT count(*) FROM heart_rate_consents`) != 21 {
+		t.Error("心拍数か同意の件数が違う")
 	}
 }

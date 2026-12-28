@@ -171,6 +171,7 @@ paths:
       tags: [me]
       operationId: grantHeartRateConsent
       summary: 心拍数のサーバー保存に同意する
+      description: 同じ版への再送では何も変えない。別の版に同意し直しても、保存済みの心拍数は残る。
       requestBody:
         required: true
         content:
@@ -252,6 +253,7 @@ paths:
         '200':
           description: 区間とスコアを含む記録
           content: { application/json: { schema: { $ref: '#/components/schemas/RunDetail' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
@@ -260,6 +262,7 @@ paths:
       summary: 記録を完全に削除する。削除済みでも 204 を返す
       responses:
         '204': { description: 完了 }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
   /runs/{run_id}/series:
@@ -273,6 +276,7 @@ paths:
         '200':
           description: 時系列。ない項目は null
           content: { application/json: { schema: { $ref: '#/components/schemas/RunSeries' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
   /runs/{run_id}/gps:
@@ -284,6 +288,7 @@ paths:
       summary: GPS ログだけを削除する。記録とスコアは残る
       responses:
         '204': { description: 完了。削除済みでも同じ }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
