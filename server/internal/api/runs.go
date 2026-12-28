@@ -101,3 +101,27 @@ func decodeCursor(raw string) *store.Cursor {
 	}
 	return &store.Cursor{StartedAt: t, ID: u}
 }
+
+func (s *Server) deleteRun(c *gin.Context) error {
+	id, err := runID(c)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteRun(c.Request.Context(), identity(c).UserID, id); err != nil {
+		return err
+	}
+	c.Status(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) deleteRunGPS(c *gin.Context) error {
+	id, err := runID(c)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteRunGPS(c.Request.Context(), identity(c).UserID, id); err != nil {
+		return err
+	}
+	c.Status(http.StatusNoContent)
+	return nil
+}

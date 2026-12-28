@@ -11,6 +11,10 @@
 | PUT /v1/runs/{run_id} | 走行の保存・更新 |
 | GET /v1/runs | 履歴の一覧 |
 | GET /v1/runs/{run_id} | 走行の詳細 |
+| DELETE /v1/runs/{run_id} | 走行の削除 |
+| DELETE /v1/runs/{run_id}/gps | GPS ログだけの削除 |
+| PUT /v1/me/consents/heart-rate | 心拍数の保存への同意 |
+| DELETE /v1/me/consents/heart-rate | 同意の撤回と心拍数の削除 |
 
 ほかの操作と、ログインの回数制限（429）は未実装です。
 
@@ -23,6 +27,8 @@ docker compose up -d --wait
 docker compose exec db createdb -U postgres runova
 docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/schema.sql
 ```
+
+`db/schema.sql` が変わったら、`docker compose exec db dropdb -U postgres runova` で開発用のデータごと消し、作り直してください。
 
 `server` フォルダで起動します。
 

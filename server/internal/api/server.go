@@ -66,9 +66,13 @@ func New(st *store.Store, ids IDTokenVerifier, access *auth.AccessTokens, log *s
 	authed := v1.Group("", s.authenticate)
 	authed.POST("/auth/logout", s.handle(s.logout))
 	authed.GET("/me", s.handle(s.getMe))
+	authed.PUT("/me/consents/heart-rate", s.handle(s.grantHeartRateConsent))
+	authed.DELETE("/me/consents/heart-rate", s.handle(s.revokeHeartRateConsent))
 	authed.GET("/runs", s.handle(s.listRuns))
 	authed.PUT("/runs/:run_id", s.handle(s.putRun))
 	authed.GET("/runs/:run_id", s.handle(s.getRun))
+	authed.DELETE("/runs/:run_id", s.handle(s.deleteRun))
+	authed.DELETE("/runs/:run_id/gps", s.handle(s.deleteRunGPS))
 	return r
 }
 

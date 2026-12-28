@@ -20,10 +20,8 @@ func (s *Store) PutRun(ctx context.Context, userID, runID uuid.UUID, u *run.Uplo
 		// 同意の撤回と互いに待ち合わないよう、最初に同意の行をロックする
 		consented := false
 		if u.HeartRate.Value != nil {
-			err := tx.QueryRow(ctx, `
-				SELECT true FROM heart_rate_consents
-				WHERE user_id = $1 AND revoked_at IS NULL FOR SHARE`, userID).Scan(&consented)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			var err error
+			if consented, err = lockHeartRateConsent(ctx, tx, userID); err != nil {
 				return err
 			}
 		}
@@ -215,4 +213,33 @@ func (s *Store) GetRun(ctx context.Context, userID, runID uuid.UUID) (run.Detail
 	}
 	d.Splits, err = pgx.CollectRows(rows, pgx.RowToStructByPos[run.Split])
 	return d, err
+}
+
+// DeleteRun は記録を完全に消す。削除済みの自分の走行なら成功とみなす。
+func (s *Store) DeleteRun(ctx context.Context, userID, runID uuid.UUID) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM runs WHERE id = $1 AND user_id = $2`, runID, userID)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	return s.requireRow(ctx, `SELECT EXISTS (SELECT 1 FROM deleted_runs WHERE run_id = $1 AND user_id = $2)`, runID, userID)
+}
+
+// DeleteRunGPS は GPS ログだけを消す。行の削除と以後の保存拒否は DB のトリガーが行う。
+func (s *Store) DeleteRunGPS(ctx context.Context, userID, runID uuid.UUID) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE runs SET gps_deleted_at = now()
+		WHERE id = $1 AND user_id = $2 AND gps_deleted_at IS NULL`, runID, userID)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	return s.requireRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND user_id = $2)`, runID, userID)
+}
+
+func (s *Store) requireRow(ctx context.Context, query string, args ...any) error {
+	var ok bool
+	err := s.db.QueryRow(ctx, query, args...).Scan(&ok)
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	return err
 }
