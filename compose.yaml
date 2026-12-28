@@ -1,0 +1,18 @@
+# 開発とテスト用のDB。本番では使わない
+name: runova
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.6.1.139 # PostGIS入り。arm64とamd64に対応
+    environment:
+      POSTGRES_PASSWORD: runova-local
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    volumes:
+      - db:/var/lib/postgresql/data
+volumes:
+  db:
