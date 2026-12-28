@@ -377,7 +377,7 @@ components:
       properties:
         provider: { type: string, enum: [google, apple] }
         id_token: { type: string, minLength: 1 }
-        nonce: { type: string, minLength: 16, description: ログイン要求時に端末が作った元の値 }
+        nonce: { type: string, minLength: 16, description: 端末が作った元の値。Google・Apple には、この値の SHA-256（16 進小文字）を nonce として渡す }
     LoginRequest:
       allOf:
         - { $ref: '#/components/schemas/IdentityProof' }

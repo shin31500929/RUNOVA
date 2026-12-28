@@ -1,0 +1,51 @@
+# RUNOVA API サーバー
+
+`api/openapi.yaml` のうち、次の操作を実装しています。
+
+| 操作 | 内容 |
+|---|---|
+| POST /v1/auth/sessions | Google・Apple でログイン |
+| POST /v1/auth/refresh | トークンの交換 |
+| POST /v1/auth/logout | ログアウト |
+| GET /v1/me | 自分の情報 |
+| PUT /v1/runs/{run_id} | 走行の保存・更新 |
+| GET /v1/runs | 履歴の一覧 |
+| GET /v1/runs/{run_id} | 走行の詳細 |
+
+ほかの操作と、ログインの回数制限（429）は未実装です。
+
+## 起動
+
+リポジトリのルートで、開発用の DB を用意します。
+
+```bash
+docker compose up -d --wait
+docker compose exec db createdb -U postgres runova
+docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/schema.sql
+```
+
+`server` フォルダで起動します。
+
+```bash
+DATABASE_URL='postgres://postgres:runova-local@127.0.0.1:55432/runova' JWT_SECRET="$(openssl rand -hex 32)" go run ./cmd/api
+```
+
+| 環境変数 | 必須 | 内容 |
+|---|---|---|
+| DATABASE_URL | はい | PostgreSQL の接続先 |
+| JWT_SECRET | はい | 32 バイト以上の乱数。変えると発行済みのアクセストークンが無効になる |
+| GOOGLE_CLIENT_ID | いいえ | iOS アプリのクライアント ID。ないと Google ログインは使えない |
+| APPLE_CLIENT_ID | いいえ | iOS アプリの Bundle ID。ないと Apple ログインは使えない |
+| ADDR | いいえ | 待ち受け先。既定は 127.0.0.1:8080 |
+
+DB に接続できていれば、`GET /healthz` が 204 を返します。
+
+## テスト
+
+テストごとに一時的なデータベースを作り、終わると消します。
+
+```bash
+TEST_DATABASE_URL='postgres://postgres:runova-local@127.0.0.1:55432/postgres' go test -race ./...
+```
+
+`TEST_DATABASE_URL` がないと、DB を使うテストは省略されます。
