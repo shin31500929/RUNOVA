@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Network
 import Observation
@@ -12,7 +13,9 @@ final class ServerSync {
 
     private(set) var isLoggedIn = false
     private(set) var isSyncing = false
-    private(set) var loginFailed = false
+    var loginError: String?
+    /// 履歴に出す記録が変わったときに呼ぶ
+    @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private let store: RunStore
     @ObservationIgnored private let client: APIClient
     @ObservationIgnored private let network = NWPathMonitor()
@@ -33,8 +36,8 @@ final class ServerSync {
 
     private init(store: RunStore, baseURL: URL) {
         self.store = store
-        client = APIClient(baseURL: baseURL, tokens: KeychainTokens())
-        isLoggedIn = client.isLoggedIn
+        client = APIClient(baseURL: baseURL, logins: KeychainLogins())
+        isLoggedIn = client.userID != nil
         network.pathUpdateHandler = { @Sendable [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in self?.sync() }
@@ -52,7 +55,7 @@ final class ServerSync {
 
     func sync() {
         guard !isSyncing else { return needsAnotherPass = true } // 送信中に増えた記録も送る
-        isLoggedIn = client.isLoggedIn
+        isLoggedIn = client.userID != nil
         guard isLoggedIn else { return }
         retry?.cancel()
         isSyncing = true
@@ -63,9 +66,10 @@ final class ServerSync {
             repeat {
                 needsAnotherPass = false
                 outcome = await syncPendingRuns(store: store, client: client)
-            } while needsAnotherPass && outcome == .done
+            } while needsAnotherPass && outcome != .retryLater // 途中でアカウントが切り替わったら、新しい方で続ける
             isSyncing = false
-            isLoggedIn = client.isLoggedIn
+            isLoggedIn = client.userID != nil
+            onChange()
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
             UIApplication.shared.endBackgroundTask(background)
         }
@@ -82,19 +86,46 @@ final class ServerSync {
 
     func logout() async {
         retry?.cancel()
-        try? await client.logout()
-        isLoggedIn = client.isLoggedIn
+        do { try await client.logout() } catch { loginError = "ログアウトできませんでした。もう一度お試しください" }
+        isLoggedIn = client.userID != nil
+    }
+
+    /// Google の画面を出してログインする。authenticate はその画面を開き、戻ってきた URL を返す。
+    func loginWithGoogle(authenticate: (URL, _ callbackScheme: String) async throws -> URL) async {
+        guard let google = Self.googleLogin() else { return }
+        do {
+            let callback = try await authenticate(google.authorizationURL, google.callbackScheme)
+            let credential = try await google.credential(from: callback)
+            await login(provider: "google", idToken: credential.idToken, nonce: credential.nonce)
+        } catch ASWebAuthenticationSessionError.canceledLogin, GoogleLogin.Failure.denied {
+            // 利用者がやめた
+        } catch GoogleLogin.Failure.temporary {
+            loginError = "通信できませんでした。電波の良い場所でもう一度お試しください"
+        } catch {
+            loginError = "Googleでログインできませんでした。もう一度お試しください"
+        }
+    }
+
+    static var isGoogleAvailable: Bool { googleLogin() != nil }
+
+    private static func googleLogin() -> GoogleLogin? {
+        GoogleLogin(clientID: Bundle.main.object(forInfoDictionaryKey: "GoogleClientID") as? String ?? "")
+    }
+
+    private func login(provider: String, idToken: String, nonce: String) async {
+        do {
+            _ = try await client.login(provider: provider, idToken: idToken, nonce: nonce)
+            sync()
+        } catch APIError.temporary {
+            loginError = "サーバーに接続できませんでした。しばらくしてからもう一度お試しください"
+        } catch {
+            loginError = "ログインできませんでした。もう一度お試しください"
+        }
     }
 
     #if DEBUG
-    func developmentLogin() async {
-        do {
-            _ = try await client.login(provider: "google", idToken: "dev:simulator", nonce: UUID().uuidString)
-            loginFailed = false
-        } catch {
-            loginFailed = true
-        }
-        sync()
+    func developmentLogin(name: String) async {
+        await login(provider: "google", idToken: "dev:\(name)", nonce: UUID().uuidString)
     }
     #endif
 }

@@ -95,6 +95,37 @@ public struct RunStore: Sendable {
     public func markRejected(_ id: UUID) throws { try Data().write(to: mark(id, "rejected")) }
     public func isRejected(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "rejected").path) }
 
+    // MARK: 持ち主
+
+    /// 最後にログインしたアカウント。ログアウトしても残る
+    public var lastUser: UUID? { Self.readID(directory.appending(path: "last-user")) }
+
+    /// 記録の持ち主。ログインせずに走った記録では、次のログインまで nil
+    public func owner(of id: UUID) -> UUID? { Self.readID(mark(id, "owner")) }
+
+    /// 持ち主のない記録を、ログイン中のアカウントのものにする。一度決まった持ち主は変えない。
+    public func claimRuns(for user: UUID) throws {
+        for run in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where run.pathExtension == "jsonl" {
+            let file = run.deletingPathExtension().appendingPathExtension("owner")
+            // 読めないファイルは「持ち主なし」とみなさず、そのままにする
+            if !FileManager.default.fileExists(atPath: file.path) { try Data(user.uuidString.utf8).write(to: file, options: .atomic) }
+        }
+        try Data(user.uuidString.utf8).write(to: directory.appending(path: "last-user"), options: .atomic)
+    }
+
+    /// 履歴に出す記録。別のアカウントの記録は、端末には残るが見せない。
+    public func visible() -> [RunState] {
+        let user = lastUser
+        return all().filter { run in
+            guard run.isFinished else { return false }
+            return !FileManager.default.fileExists(atPath: mark(run.header.id, "owner").path) || owner(of: run.header.id) == user
+        }
+    }
+
+    private static func readID(_ url: URL) -> UUID? {
+        (try? String(contentsOf: url, encoding: .utf8)).flatMap(UUID.init)
+    }
+
     private static func read(_ url: URL) -> RunState? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
