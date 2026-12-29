@@ -57,7 +57,7 @@ public struct RunStore: Sendable {
     }
 
     public func url(for id: UUID) -> URL { directory.appending(path: "\(id.uuidString).jsonl") }
-    private func syncedMark(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).synced") }
+    private func mark(_ id: UUID, _ kind: String) -> URL { directory.appending(path: "\(id.uuidString).\(kind)") }
 
     public func create(_ header: RunHeader) throws -> Journal {
         try Data().write(to: url(for: header.id), options: .withoutOverwriting)
@@ -87,8 +87,13 @@ public struct RunStore: Sendable {
         return id
     }
 
-    public func markSynced(_ id: UUID) throws { try Data().write(to: syncedMark(id)) }
-    public func isSynced(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: syncedMark(id).path) }
+    /// 送り先（Watch なら iPhone、iPhone ならサーバー）に保存された
+    public func markSynced(_ id: UUID) throws { try Data().write(to: mark(id, "synced")) }
+    public func isSynced(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "synced").path) }
+
+    /// 送り先に受け付けられなかった。送り直しても変わらない
+    public func markRejected(_ id: UUID) throws { try Data().write(to: mark(id, "rejected")) }
+    public func isRejected(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "rejected").path) }
 
     private static func read(_ url: URL) -> RunState? {
         guard let data = try? Data(contentsOf: url) else { return nil }

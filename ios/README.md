@@ -5,17 +5,30 @@ Watch 単体と iPhone で走行を記録し、Watch の記録を iPhone に集�
 | 場所 | 内容 |
 |---|---|
 | `RunCore` | 記録の保存と復元、距離、区間、スコア。画面に依存せず、Mac でテストできる |
+| `RunCore` の `RunAPI` | サーバーへのログインと記録の送信。iPhone だけが使う |
 | `Shared` | 両方のアプリで使う計測処理と目標の入力 |
 | `RUNOVAWatch` | Watch アプリ。ワークアウト、心拍数、iPhone への転送 |
 | `RUNOVA` | iPhone アプリ。計測、履歴、結果 |
 
-まだないもの: ログイン、サーバーへの送信、両端末での同時計測と統合、iPhone での HealthKit への書き込み、ルートの HealthKit への保存。
+まだないもの: Google・Apple でのログイン、心拍数の送信（同意画面が必要）、両端末での同時計測と統合、iPhone での HealthKit への書き込み、ルートの HealthKit への保存。
 
 ## テスト
 
 ```bash
 cd ios/RunCore && swift test
 ```
+
+開発用のサーバーを使うテストは、`RUNOVA_API_URL` がないと省略されます。[サーバーの README](../server/README.md) のとおり DB を用意し、`server` フォルダで起動してから実行します。
+
+```bash
+DATABASE_URL='postgres://postgres:runova-local@127.0.0.1:55432/runova' JWT_SECRET="$(openssl rand -hex 32)" go run ./cmd/devapi
+```
+
+```bash
+RUNOVA_API_URL=http://127.0.0.1:8080/v1 swift test
+```
+
+同じサーバーを動かしておくと、シミュレーターの iPhone アプリからも記録を送れます。履歴の右上から「開発用ログイン」を選んでください。実機のアプリはまだサーバーに送りません。
 
 シミュレーターでは、計測、復元、ヘルスケアへの保存を確認できます。Watch から iPhone への記録の転送（`transferFile`）は届かないため、実機で確認してください。
 

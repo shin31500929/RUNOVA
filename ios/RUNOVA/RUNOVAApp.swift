@@ -6,17 +6,25 @@ struct RUNOVAApp: App {
     // Watch からの記録はアプリがバックグラウンドで起動したときにも届くため、画面より先に受信を始める
     @State private var library: RunLibrary
     @State private var recorder: RunRecorder
+    private let sync: ServerSync?
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let store: RunStore
         do { store = try RunStore(directory: .runs) } catch { fatalError("保存先を作れません: \(error)") }
-        let library = RunLibrary(store: store), recorder = RunRecorder(store: store)
-        recorder.onFinish = { [weak library] _ in library?.reload() }
+        let library = RunLibrary(store: store), recorder = RunRecorder(store: store), sync = ServerSync.make(store: store)
+        library.onImport = { sync?.sync() }
+        recorder.onFinish = { [weak library] _ in
+            library?.reload()
+            sync?.sync()
+        }
+        self.sync = sync
         _library = State(initialValue: library)
         _recorder = State(initialValue: recorder)
     }
 
     var body: some Scene {
-        WindowGroup { RunListView(library: library, recorder: recorder) }
+        WindowGroup { RunListView(library: library, recorder: recorder, sync: sync) }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { sync?.sync() } }
     }
 }
