@@ -8,13 +8,16 @@
 | POST /v1/auth/refresh | トークンの交換 |
 | POST /v1/auth/logout | ログアウト |
 | GET /v1/me | 自分の情報 |
+| PATCH /v1/me | プロフィールの変更 |
 | PUT /v1/runs/{run_id} | 走行の保存・更新 |
 | GET /v1/runs | 履歴の一覧 |
 | GET /v1/runs/{run_id} | 走行の詳細 |
+| GET /v1/runs/{run_id}/series | GPS・ケイデンス・心拍数の時系列 |
 | DELETE /v1/runs/{run_id} | 走行の削除 |
 | DELETE /v1/runs/{run_id}/gps | GPS ログだけの削除 |
 | PUT /v1/me/consents/heart-rate | 心拍数の保存への同意 |
 | DELETE /v1/me/consents/heart-rate | 同意の撤回と心拍数の削除 |
+| GET /v1/stats | 週・月・年ごとの集計 |
 
 ほかの操作と、ログインの回数制限（429）は未実装です。
 

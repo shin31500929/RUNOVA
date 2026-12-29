@@ -1,7 +1,11 @@
 package api
 
 import (
+	"compress/gzip"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -123,5 +127,35 @@ func (s *Server) deleteRunGPS(c *gin.Context) error {
 		return err
 	}
 	c.Status(http.StatusNoContent)
+	return nil
+}
+
+// getRunSeries の応答は長い走行で数百KBになるため、端末が対応していれば圧縮する。
+func (s *Server) getRunSeries(c *gin.Context) error {
+	id, err := runID(c)
+	if err != nil {
+		return err
+	}
+	series, err := s.store.Series(c.Request.Context(), identity(c).UserID, id)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(series)
+	if err != nil {
+		return err
+	}
+	c.Header("Vary", "Accept-Encoding")
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	if !strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") {
+		_, err = c.Writer.Write(body)
+	} else {
+		c.Header("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(c.Writer)
+		_, err = zw.Write(body)
+		err = errors.Join(err, zw.Close())
+	}
+	if err != nil { // 応答を送り始めた後なので、エラー応答には変えられない
+		s.log.WarnContext(c.Request.Context(), "response interrupted", slog.Any("error", err))
+	}
 	return nil
 }

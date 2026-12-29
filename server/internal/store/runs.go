@@ -108,14 +108,14 @@ func replaceChildren(ctx context.Context, tx pgx.Tx, runID uuid.UUID, u *run.Upl
 				INSERT INTO gps_segments (run_id, segment_no, source_device, is_filled, path, accuracy_m)
 				SELECT $1, $2, $3, $4,
 					ST_SetSRID(ST_MakeLine(array_agg(ST_MakePoint(lon, lat, alt, ms / 1000.0) ORDER BY n)), 4326),
-					array_agg(acc::real ORDER BY n)
-				FROM unnest($5::float8[], $6::float8[], $7::float8[], $8::int[], $9::float8[])
+					array_agg(acc ORDER BY n)
+				FROM unnest($5::float8[], $6::float8[], $7::float8[], $8::int[], $9::real[])
 					WITH ORDINALITY AS p (lon, lat, alt, ms, acc, n)`,
 				runID, g.SegmentNo, g.SourceDevice, *g.IsFilled, g.Lon, g.Lat, g.AltitudeM, g.ElapsedMs, g.AccuracyM)
 		}
 	}
 	if c := u.Cadence.Value; c != nil {
-		b.Queue(`INSERT INTO cadence_series (run_id, elapsed_ms, spm) VALUES ($1, $2, $3::float8[]::real[])`, runID, c.ElapsedMs, c.SPM)
+		b.Queue(`INSERT INTO cadence_series (run_id, elapsed_ms, spm) VALUES ($1, $2, $3)`, runID, c.ElapsedMs, c.SPM)
 	}
 	if h := u.HeartRate.Value; h != nil && saveHeartRate {
 		sum := 0

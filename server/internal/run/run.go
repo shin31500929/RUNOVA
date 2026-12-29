@@ -58,12 +58,12 @@ type GPSSegment struct {
 	Lat          []float64 `json:"lat"`
 	Lon          []float64 `json:"lon"`
 	AltitudeM    []float64 `json:"altitude_m"`
-	AccuracyM    []float64 `json:"accuracy_m"`
+	AccuracyM    []float32 `json:"accuracy_m"`
 }
 
 type Cadence struct {
 	ElapsedMs []int32   `json:"elapsed_ms"`
-	SPM       []float64 `json:"spm"`
+	SPM       []float32 `json:"spm"`
 }
 
 type HeartRate struct {
@@ -91,6 +91,13 @@ type Upload struct {
 	GPS       Nullable[[]GPSSegment] `json:"gps"`
 	Cadence   Nullable[Cadence]      `json:"cadence"`
 	HeartRate Nullable[HeartRate]    `json:"heart_rate"`
+}
+
+// Series は取得用の時系列データ。ない項目は null になる。
+type Series struct {
+	GPS       []GPSSegment `json:"gps"`
+	Cadence   *Cadence     `json:"cadence"`
+	HeartRate *HeartRate   `json:"heart_rate"`
 }
 
 type Skipped struct {

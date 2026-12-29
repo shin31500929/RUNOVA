@@ -33,7 +33,7 @@ func increasing(v []int32, strict bool) bool {
 	return true
 }
 
-func all[T int16 | float64](v []T, lo, hi T) bool {
+func all[T int16 | float32 | float64](v []T, lo, hi T) bool {
 	for _, x := range v {
 		if x < lo || x > hi {
 			return false

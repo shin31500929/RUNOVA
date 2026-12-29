@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -649,5 +650,140 @@ func TestConsentUpgradeDuringUpload(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM heart_rate_series`) != 180 || e.count(`SELECT count(*) FROM heart_rate_consents`) != 21 {
 		t.Error("心拍数か同意の件数が違う")
+	}
+}
+
+func TestRunSeries(t *testing.T) {
+	e := newEnv(t)
+	u, other := e.login("a"), e.login("b")
+	e.consent(u, "1")
+	path := "/v1/runs/" + uuid.NewString()
+	sent := sampleRun(1)
+	gps := sent["gps"].([]object)
+	gps[0]["accuracy_m"] = []float64{5.1, 4.7, 6.3}
+	sent["gps"] = append(gps, object{"segment_no": 2, "source_device": "iphone", "is_filled": true,
+		"elapsed_ms": []int{4001, 5999}, "lat": []float64{-35.123456789, 35}, "lon": []float64{-139.7, 139.7},
+		"altitude_m": []float64{-3.5, 0}, "accuracy_m": []float64{8, 9}})
+	st, got := e.json("PUT", path, u.access, sent)
+	e.want(201, "", st, got)
+
+	// 送った時系列が、値も順番も変わらずに戻ること。Goのクライアントは圧縮応答を自動で展開する
+	want, _ := json.Marshal(object{"gps": sent["gps"], "cadence": sent["cadence"], "heart_rate": sent["heart_rate"]})
+	var wantBody object
+	json.Unmarshal(want, &wantBody)
+	for _, encoding := range []string{"", "identity"} {
+		var header []string
+		if encoding != "" {
+			header = []string{"Accept-Encoding", encoding}
+		}
+		st, got = e.send("GET", path+"/series", u.access, nil, header...)
+		if e.want(200, "", st, got); !reflect.DeepEqual(got, wantBody) {
+			t.Errorf("series =\n%v\nwant\n%v", got, wantBody)
+		}
+	}
+	req, _ := http.NewRequest("GET", e.url+path+"/series", nil)
+	req.Header.Set("Authorization", "Bearer "+u.access)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.Header.Get("Content-Encoding") != "gzip" {
+		t.Error("応答が圧縮されていない")
+	}
+
+	st, got = e.json("GET", path+"/series", other.access, nil)
+	e.want(404, "not_found", st, got)
+	st, _ = e.json("DELETE", path+"/gps", u.access, nil)
+	e.want(204, "", st, nil)
+	st, _ = e.json("DELETE", "/v1/me/consents/heart-rate", u.access, nil)
+	e.want(204, "", st, nil)
+	st, got = e.json("GET", path+"/series", u.access, nil)
+	if e.want(200, "", st, got); len(got) != 3 || got["gps"] != nil || got["heart_rate"] != nil || got["cadence"] == nil {
+		t.Errorf("series = %v", got)
+	}
+}
+
+func TestStats(t *testing.T) {
+	e := newEnv(t)
+	u, other := e.login("a"), e.login("b")
+	add := func(who login, start, zone string, distance, ms int) {
+		t.Helper()
+		r := sampleRun(1)
+		r["started_at"], r["ended_at"], r["time_zone"], r["distance_m"], r["moving_ms"] = start, "2027-02-01T00:00:00Z", zone, distance, ms
+		st, got := e.json("PUT", "/v1/runs/"+uuid.NewString(), who.access, r)
+		e.want(201, "", st, got)
+	}
+	add(u, "2026-12-27T14:59:00Z", "Asia/Tokyo", 9000, 9000)         // 12/27（日）
+	add(u, "2026-12-27T15:00:00Z", "Asia/Tokyo", 1000, 300000)       // 12/28（月）
+	add(u, "2026-12-31T21:00:00Z", "Asia/Tokyo", 3000, 1200000)      // 1/1
+	add(u, "2027-01-01T04:00:00Z", "America/New_York", 2000, 600000) // 現地では12/31
+	add(u, "2027-01-11T00:00:00Z", "Asia/Tokyo", 5000, 1500000)      // 1/11（月）
+	add(other, "2027-01-01T00:00:00Z", "Asia/Tokyo", 7000, 1500000)
+	stats := func(q string) string {
+		t.Helper()
+		st, got := e.json("GET", "/v1/stats?"+q, u.access, nil)
+		var out []string
+		for _, b := range e.want(200, "", st, got)["buckets"].([]any) {
+			b := b.(object)
+			out = append(out, fmt.Sprint(b["start_date"], " ", b["run_count"], " ", b["distance_m"], " ", b["moving_ms"], " ", b["avg_pace_s"]))
+		}
+		return strings.Join(out, " | ")
+	}
+	for q, want := range map[string]string{
+		"unit=week&from=2026-12-28&to=2027-01-11":  "2026-12-28 3 6000 2.1e+06 350 | 2027-01-04 0 0 0 <nil> | 2027-01-11 1 5000 1.5e+06 300",
+		"unit=month&from=2026-12-28&to=2027-01-01": "2026-12-01 2 3000 900000 300 | 2027-01-01 1 3000 1.2e+06 400",
+		"unit=year&from=2026-01-01&to=2027-12-31":  "2026-01-01 3 12000 909000 75.75 | 2027-01-01 2 8000 2.7e+06 337.5",
+	} {
+		if got := stats(q); got != want {
+			t.Errorf("%s\n got %s\nwant %s", q, got, want)
+		}
+	}
+	// 200期間は許可し、201期間は断る
+	if n := strings.Count(stats("unit=week&from=2023-01-02&to=2026-11-01"), "|") + 1; n != 200 {
+		t.Errorf("%d期間", n)
+	}
+	for _, q := range []string{"unit=week&from=2023-01-02&to=2026-11-02", "unit=day&from=2026-01-01&to=2026-01-02", "unit=week&from=2026-01-02&to=2026-01-01",
+		"unit=week&from=2026-02-30&to=2026-03-01", "unit=week&to=2026-01-01", "unit=year&from=0001-01-01&to=0001-01-02"} {
+		st, got := e.json("GET", "/v1/stats?"+q, u.access, nil)
+		if st != 400 || got["code"] != "invalid_request" {
+			t.Errorf("%s: %d %v", q, st, got)
+		}
+	}
+}
+
+func TestUpdateMe(t *testing.T) {
+	e := newEnv(t)
+	u, other := e.login("a"), e.login("b")
+	for _, tc := range []struct {
+		body object
+		want string
+	}{
+		{object{"display_name": " 太郎 "}, "太郎 <nil>"},
+		{object{"default_target_pace_s": 330}, "太郎 330"},
+		{object{"display_name": "次郎"}, "次郎 330"},
+		{object{"default_target_pace_s": nil}, "次郎 <nil>"},
+	} {
+		st, got := e.json("PATCH", "/v1/me", u.access, tc.body)
+		e.want(200, "", st, got)
+		if s := fmt.Sprint(got["display_name"], " ", got["default_target_pace_s"]); s != tc.want {
+			t.Errorf("%v: %s", tc.body, s)
+		}
+	}
+	for _, body := range []object{{}, {"display_name": nil}, {"display_name": "  "}, {"display_name": strings.Repeat("あ", 51)},
+		{"default_target_pace_s": 119}, {"default_target_pace_s": "330"}, {"display_name": "三郎", "default_target_pace_s": 1801}} {
+		st, got := e.json("PATCH", "/v1/me", u.access, body)
+		if st != 400 || got["code"] != "invalid_request" {
+			t.Errorf("%v: %d %v", body, st, got)
+		}
+	}
+	st, got := e.json("GET", "/v1/me", u.access, nil)
+	if e.want(200, "", st, got); got["display_name"] != "次郎" {
+		t.Errorf("不正な変更が保存された: %v", got)
+	}
+	st, got = e.json("GET", "/v1/me", other.access, nil)
+	if e.want(200, "", st, got); got["display_name"] != "ランナー" {
+		t.Errorf("他人の名前が変わった: %v", got)
 	}
 }
