@@ -61,6 +61,7 @@ public struct ServerCopy: Codable, Sendable, Equatable {
 
 public struct RunStore: Sendable {
     public enum ImportError: Error { case invalidFile }
+    public enum DeletionError: Error { case unreadable }
     private let directory: URL
 
     public init(directory: URL) throws {
@@ -86,7 +87,7 @@ public struct RunStore: Sendable {
     /// 新しい順
     public func all() -> [RunState] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "jsonl" }.compactMap(Self.read)
+        return files.filter { $0.pathExtension == "jsonl" }.compactMap(Self.read).filter { !isDeleted($0.header.id) }
             .sorted { $0.header.startedAt > $1.header.startedAt }
     }
 
@@ -95,6 +96,7 @@ public struct RunStore: Sendable {
     public func importFile(_ source: URL) throws -> UUID {
         guard let run = Self.read(source), run.isFinished else { throw ImportError.invalidFile }
         let id = run.header.id
+        if isDeleted(id) { return id } // 削除した後に届いても、元に戻さない
         if load(id)?.isFinished != true { try Data(contentsOf: source).write(to: url(for: id), options: .atomic) }
         return id
     }
@@ -117,6 +119,59 @@ public struct RunStore: Sendable {
     /// 送り先に受け付けられなかった。送り直しても変わらない
     public func markRejected(_ id: UUID) throws { try Data().write(to: mark(id, "rejected")) }
     public func isRejected(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "rejected").path) }
+
+    // MARK: 削除
+
+    /// 記録を端末から消す。遅れて届いた分を受け付けないよう、走行 ID だけの印を残す。
+    /// 持ち主のある記録では持ち主の印も残し、サーバーから消せたら confirmDeletion で消す。
+    public func delete(_ id: UUID) throws {
+        try Data().write(to: mark(id, "deleted"))
+        try removeFiles(of: id, kinds: ["jsonl", "synced", "rejected", "route-deletion"])
+    }
+
+    public func isDeleted(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "deleted").path) }
+
+    /// サーバーからまだ消せていない記録
+    public func pendingDeletions(for user: UUID) -> [UUID] { ids(with: "deleted").filter { owner(of: $0) == user } }
+
+    public func confirmDeletion(_ id: UUID) throws { try removeFiles(of: id, kinds: ["jsonl", "synced", "rejected", "route-deletion", "owner"]) }
+
+    /// 位置だけを消し、距離、時間、区間、スコアは残す。
+    public func deleteRoute(_ id: UUID) throws {
+        guard !isDeleted(id), let data = try? Data(contentsOf: url(for: id)), let run = Self.read(data), run.isFinished else { throw DeletionError.unreadable }
+        guard !run.isRouteDeleted else { return }
+        var events = [Event.start(run.header), .routeDeleted(RouteSummary(distanceM: run.distanceM, splits: run.splits))]
+        for event in Self.events(data) {
+            switch event {
+            case .start, .fix, .routeDeleted, .end: continue
+            default: events.append(event)
+            }
+        }
+        events.append(.end(ms: run.endMs!))
+        let encoder = JSONEncoder(), new = try events.reduce(into: Data()) { $0 += try encoder.encode($1) + [UInt8(ascii: "\n")] }
+        // 消した位置は戻せないため、結果が変わらないことを確かめてから置き換える
+        guard let check = Self.read(new), check.isRouteDeleted, check.header == run.header, check.distanceM == run.distanceM, check.movingMs == run.movingMs,
+              check.endMs == run.endMs, check.splits == run.splits, check.score == run.score else { throw DeletionError.unreadable }
+        // 先に印を付け、途中で落ちてもサーバーへの削除を忘れない
+        try Data().write(to: mark(id, "route-deletion"))
+        try new.write(to: url(for: id), options: .atomic)
+    }
+
+    /// サーバーの GPS ログをまだ消せていない
+    public func isRouteDeletionPending(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "route-deletion").path) }
+    public func pendingRouteDeletions(for user: UUID) -> [UUID] { ids(with: "route-deletion").filter { owner(of: $0) == user } }
+    public func confirmRouteDeletion(_ id: UUID) throws { try removeFiles(of: id, kinds: ["route-deletion"]) }
+
+    private func ids(with kind: String) -> [UUID] {
+        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == kind }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
+    }
+
+    private func removeFiles(of id: UUID, kinds: [String]) throws {
+        for kind in kinds {
+            do { try FileManager.default.removeItem(at: mark(id, kind)) } catch CocoaError.fileNoSuchFile {}
+        }
+    }
 
     // MARK: 持ち主
 
@@ -150,8 +205,13 @@ public struct RunStore: Sendable {
     }
 
     private static func read(_ url: URL) -> RunState? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        (try? Data(contentsOf: url)).flatMap(read)
+    }
+
+    private static func read(_ data: Data) -> RunState? { RunState(events: events(data)) }
+
+    private static func events(_ data: Data) -> some Sequence<Event> {
         let decoder = JSONDecoder()
-        return RunState(events: data.split(separator: UInt8(ascii: "\n")).lazy.compactMap { try? decoder.decode(Event.self, from: $0) })
+        return data.split(separator: UInt8(ascii: "\n")).lazy.compactMap { try? decoder.decode(Event.self, from: $0) }
     }
 }

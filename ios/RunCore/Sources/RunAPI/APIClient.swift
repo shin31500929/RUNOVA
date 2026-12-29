@@ -134,6 +134,16 @@ public actor APIClient {
         return ServerCopy(revision: revision, heartRateConsent: consent?.grantedAt)
     }
 
+    /// 記録全体を消す。サーバーにもともとない場合も成功とみなす。
+    public func deleteRun(_ id: UUID, as userID: UUID) async throws { try await delete("runs/\(id.uuidString.lowercased())", as: userID) }
+
+    /// GPS ログだけを消す。以後、サーバーはこの走行の GPS ログを受け付けない。
+    public func deleteRoute(of id: UUID, as userID: UUID) async throws { try await delete("runs/\(id.uuidString.lowercased())/gps", as: userID) }
+
+    private func delete(_ path: String, as userID: UUID) async throws {
+        do { _ = try await authorized("DELETE", path, as: userID) } catch APIError.rejected(code: "not_found") {}
+    }
+
     // MARK: 通信
 
     private func authorized(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil, as userID: UUID? = nil) async throws -> Data {

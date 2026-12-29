@@ -160,3 +160,58 @@ private func temporaryStore() throws -> RunStore {
     print("2時間分: \(size / 1024)KB、読み込み \(elapsed)")
     #expect(size < 2_000_000)
 }
+
+// MARK: 削除
+
+/// 位置の欠け、停止、心拍数を含む 2km ほどの記録
+private func savedRun(in store: RunStore) throws -> UUID {
+    let header = header()
+    let journal = try store.create(header)
+    var events = (0...300).map { fix(Double($0) + 0.123, Double($0) * 3.1) }
+    events += [.heartRate(ms: 200_000, bpm: 150), .cadence(ms: 200_000, spm: 172.5), .pause(ms: 301_000), .resume(ms: 330_000)]
+    events += (340...400).map { fix(Double($0), 960 + Double($0 - 340) * 2.9) }
+    events += (450...700).map { fix(Double($0), 1300 + Double($0 - 450) * 2.7) }
+    events += [.battery(ms: 700_100, level: 0.8), .end(ms: 699_000)] // 最後の位置より前に終了が記録された
+    for event in events { try journal.append(event) }
+    try journal.flush()
+    return header.id
+}
+
+@Test func deletingRouteKeepsResults() throws {
+    let store = try temporaryStore(), id = try savedRun(in: store), before = try #require(store.load(id))
+    #expect(before.score != nil && before.segments.count > 2 && before.splits.contains { !$0.isValid })
+    for _ in 0..<2 { try store.deleteRoute(id) }
+    let after = try #require(store.load(id))
+    #expect(after.isRouteDeleted && after.segments.isEmpty && after.isFinished)
+    #expect(after.distanceM == before.distanceM && after.movingMs == before.movingMs && after.endedAt == before.endedAt)
+    #expect(after.splits == before.splits && after.score == before.score && after.goalReached == before.goalReached)
+    #expect(after.heartRates.map(\.bpm) == [150] && after.cadences.count == 1 && after.batteries.count == 1 && after.pauses.count == 1)
+    // ファイルにも座標が残っていないこと
+    let text = try String(contentsOf: store.url(for: id), encoding: .utf8)
+    #expect(!text.contains("lat") && !text.contains("139.7"))
+    #expect(store.isRouteDeletionPending(id))
+}
+
+@Test func unfinishedRunKeepsItsRoute() throws {
+    let store = try temporaryStore(), header = header(), journal = try store.create(header)
+    try journal.append(fix(1, 1))
+    try journal.flush()
+    #expect(throws: RunStore.DeletionError.self) { try store.deleteRoute(header.id) }
+    #expect(store.load(header.id)?.segments.count == 1 && !store.isRouteDeletionPending(header.id))
+}
+
+@Test func deletedRunDoesNotComeBack() throws {
+    let store = try temporaryStore(), id = try savedRun(in: store), other = try savedRun(in: store)
+    let copy = FileManager.default.temporaryDirectory.appending(path: "copy-\(UUID()).jsonl")
+    try FileManager.default.copyItem(at: store.url(for: id), to: copy)
+    for _ in 0..<2 { try store.delete(id) }
+    #expect(store.all().map(\.header.id) == [other] && store.load(id) == nil)
+    #expect(try store.importFile(copy) == id) // Watch からもう一度届いた
+    #expect(store.load(id) == nil && store.visible().count == 1)
+
+    // 位置だけを消した記録にも、位置は戻らない
+    try FileManager.default.copyItem(at: store.url(for: other), to: copy.appendingPathExtension("2"))
+    try store.deleteRoute(other)
+    try store.importFile(copy.appendingPathExtension("2"))
+    #expect(store.load(other)?.segments.isEmpty == true)
+}

@@ -59,7 +59,7 @@ struct RunListView: View {
             .toolbar { if let sync { AccountMenu(sync: sync, showsConsent: $showsConsent) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
-                    RunDetailView(run: run, file: library.file(for: run), status: sync?.status(of: run))
+                    RunDetailView(run: run, library: library, status: sync?.status(of: run))
                 }
             }
             .safeAreaInset(edge: .bottom) {
