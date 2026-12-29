@@ -17,6 +17,8 @@ final class ServerSync {
     /// まだ確かめていなければ外側が nil、同意がなければ内側が nil
     private(set) var heartRateConsent: HeartRateConsent??
     private(set) var declinedHeartRateConsent = false
+    /// 走るときの目標ペースの初期値。圏外でも使えるよう、端末にも控える
+    private(set) var defaultTargetPaceS: Int?
     /// 履歴に出す記録が変わったときに呼ぶ
     @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private let store: RunStore
@@ -80,6 +82,7 @@ final class ServerSync {
             isSyncing = false
             updateLogin()
             await updateConsent()
+            await updateDefaultPace()
             onChange()
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
             UIApplication.shared.endBackgroundTask(background)
@@ -132,6 +135,7 @@ final class ServerSync {
         }
         guard result == .done else { return result }
         if let declinedKey { UserDefaults.standard.removeObject(forKey: declinedKey) }
+        UserDefaults.standard.removeObject(forKey: Self.paceKey(userID))
         var deleted: [UUID] = []
         do { try store.forget(userID, deletingRuns: deletingLocalRuns) { deleted.append($0) } } catch { result = .localDataRemains }
         onForget(deleted)
@@ -144,7 +148,26 @@ final class ServerSync {
             consentUser = client.userID
             heartRateConsent = nil
         }
+        defaultTargetPaceS = client.userID.flatMap { UserDefaults.standard.object(forKey: Self.paceKey($0)) as? Int }
         declinedHeartRateConsent = declinedKey.map(UserDefaults.standard.bool) ?? false
+    }
+
+    // MARK: プロフィール
+
+    func loadProfile() async throws -> Profile {
+        try await changeAccount { try await $0.me(as: $1).profile }
+    }
+
+    func updateProfile(from old: Profile, to new: Profile) async throws {
+        try await changeAccount { try await $0.updateProfile(from: old, to: new, as: $1) }
+    }
+
+    private static func paceKey(_ userID: UUID) -> String { "default-target-pace-\(userID)" }
+
+    private func updateDefaultPace() async {
+        guard let userID = client.userID, let profile = await client.profile(of: userID), userID == client.userID else { return }
+        UserDefaults.standard.set(profile.defaultTargetPaceS, forKey: Self.paceKey(userID))
+        updateLogin()
     }
 
     // MARK: 心拍数の同意
@@ -158,27 +181,31 @@ final class ServerSync {
         declinedHeartRateConsent = true
     }
 
-    func loadHeartRateConsent() async throws { try await changeConsent { _ = try await $0.me(as: $1) } }
+    func loadHeartRateConsent() async throws { try await changeAccount { _ = try await $0.me(as: $1) } }
 
     func grantHeartRateConsent() async throws {
-        try await changeConsent { try await $0.grantHeartRateConsent(as: $1) }
+        try await changeAccount { try await $0.grantHeartRateConsent(as: $1) }
         sync() // 端末に残っている心拍数を送る
     }
 
     func revokeHeartRateConsent() async throws {
-        try await changeConsent { try await $0.revokeHeartRateConsent(as: $1) }
+        try await changeAccount { try await $0.revokeHeartRateConsent(as: $1) }
         declineHeartRateConsent() // 撤回した人に、履歴で勧め直さない
     }
 
-    private func changeConsent(_ action: (APIClient, UUID) async throws -> Void) async throws {
+    /// ログイン中のアカウントを確かめるか変え、結果を画面に反映する
+    private func changeAccount<T: Sendable>(_ action: (APIClient, UUID) async throws -> T) async throws -> T {
         guard let userID = client.userID else { throw APIError.loginRequired }
+        let result: T
         do {
-            try await action(client, userID)
+            result = try await action(client, userID)
         } catch {
             updateLogin()
             throw error
         }
         await updateConsent()
+        await updateDefaultPace()
+        return result
     }
 
     /// 撤回に失敗したときなど、状態がわからない間は前の表示のままにする

@@ -9,6 +9,7 @@ struct RunListView: View {
     @State private var showsRecorder = false
     @State private var showsConsent = false
     @State private var showsAccountDeletion = false
+    @State private var showsProfile = false
 
     var body: some View {
         NavigationStack {
@@ -57,7 +58,7 @@ struct RunListView: View {
                 }
             }
             .navigationTitle("履歴")
-            .toolbar { if let sync { AccountMenu(sync: sync, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
+            .toolbar { if let sync { AccountMenu(sync: sync, showsProfile: $showsProfile, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
                     RunDetailView(run: run, library: library, status: sync?.status(of: run))
@@ -73,8 +74,9 @@ struct RunListView: View {
                 .padding()
             }
         }
-        .fullScreenCover(isPresented: $showsRecorder) { RecordView(recorder: recorder) }
+        .fullScreenCover(isPresented: $showsRecorder) { RecordView(recorder: recorder, defaultPaceS: sync?.defaultTargetPaceS) }
         .sheet(isPresented: $showsConsent) { if let sync { HeartRateConsentView(sync: sync) } }
+        .sheet(isPresented: $showsProfile) { if let sync { ProfileView(sync: sync) } }
         .sheet(isPresented: $showsAccountDeletion) { if let sync { AccountDeletionView(sync: sync) } }
     }
 
@@ -87,6 +89,7 @@ struct RunListView: View {
 
 private struct AccountMenu: View {
     @Bindable var sync: ServerSync
+    @Binding var showsProfile: Bool
     @Binding var showsConsent: Bool
     @Binding var showsAccountDeletion: Bool
     @Environment(\.webAuthenticationSession) private var webAuthentication
@@ -95,6 +98,7 @@ private struct AccountMenu: View {
         Menu("アカウント", systemImage: sync.isLoggedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle") {
             if sync.isLoggedIn {
                 Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
+                Button("プロフィール", systemImage: "person") { showsProfile = true }
                 Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
                 Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
                 Divider()
