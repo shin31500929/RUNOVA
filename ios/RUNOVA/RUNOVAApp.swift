@@ -14,6 +14,7 @@ struct RUNOVAApp: App {
         do { store = try RunStore(directory: .runs) } catch { fatalError("保存先を作れません: \(error)") }
         let library = RunLibrary(store: store), recorder = RunRecorder(store: store), sync = ServerSync.make(store: store)
         library.onImport = { sync?.sync() }
+        library.onDelete = { sync?.sync() }
         sync?.onChange = { [weak library] in library?.reload() }
         recorder.onFinish = { [weak library] _ in
             library?.reload()

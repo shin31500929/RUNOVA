@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Split: Hashable, Sendable {
+public struct Split: Codable, Hashable, Sendable {
     public var number: Int
     public var distanceM: Double
     public var movingMs: Double
@@ -38,6 +38,7 @@ public struct RunState: Sendable {
 
     /// to が nil なら停止中。停止したまま終えた場合も nil のまま
     public private(set) var pauses: [(from: Int, to: Int?)] = []
+    private var routeSummary: RouteSummary?
     private var anchor: Fix?
     private var lastUsable: Fix?
     private var lastSeenMs = 0
@@ -61,13 +62,17 @@ public struct RunState: Sendable {
 
     public var isPaused: Bool { pauses.last.map { $0.to == nil } ?? false }
     public var isFinished: Bool { endMs != nil }
+    public var isRouteDeleted: Bool { routeSummary != nil }
     public var endedAt: Date { header.startedAt.addingTimeInterval(Double(endMs ?? lastMs) / 1000) }
 
     public mutating func apply(_ event: Event) {
         guard endMs == nil, event.ms >= 0 else { return }
         switch event {
         case .start: return
-        case .fix(let fix): add(fix)
+        case .routeDeleted(let summary):
+            routeSummary = summary
+            distanceM = summary.distanceM
+        case .fix(let fix): if routeSummary == nil { add(fix) }
         case .heartRate(let ms, let bpm):
             if (20...250).contains(bpm), ms >= heartRates.last?.ms ?? 0 { heartRates.append((ms, bpm)) }
         case .cadence(let ms, let spm):
@@ -116,6 +121,7 @@ public struct RunState: Sendable {
 
     /// 500m ごとの区間。最後の 100m 未満は直前の区間に含める。
     public var splits: [Split] {
+        if let routeSummary { return routeSummary.splits }
         let rest = distanceM - Double(closedSplits.count) * Self.splitM
         let restMs = Double(movingMs) - splitStartMovingMs
         var all = closedSplits

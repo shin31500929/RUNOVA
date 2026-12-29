@@ -243,6 +243,60 @@ func heartRateIsSentOnlyWithCurrentConsent(consent: String, isSent: Bool) async 
     await #expect(throws: APIError.loginRequired) { try await client.grantHeartRateConsent(as: UUID()) }
 }
 
+// MARK: 削除
+
+@Test func deletionWaitsForTheConnection() async throws {
+    let store = try makeStore([run(), run(3600)]), logins = MemoryLogins(valid)
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in (200, saved) }) == .done)
+    let ids = store.all().map(\.header.id)
+    try store.delete(ids[0])
+    try store.deleteRoute(ids[1])
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in nil }) == .retryLater)
+    #expect(store.pendingDeletions(for: valid.userID) == [ids[0]] && store.pendingRouteDeletions(for: valid.userID) == [ids[1]])
+
+    // 別のアカウントでは消さない
+    let other = MemoryLogins(Login(userID: UUID(), tokens: valid.tokens))
+    let refusing = Stub.client(logins: other) { _ in Issue.record("送ってはいけない"); return nil }
+    #expect(await syncPendingRuns(store: store, client: refusing) == .done)
+
+    let client = Stub.client(logins: logins) { request in
+        #expect(request.httpMethod == "DELETE")
+        return request.url!.path.hasSuffix("/gps") ? (204, "") : (404, #"{"code":"not_found"}"#)
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(store.pendingDeletions(for: valid.userID).isEmpty && store.pendingRouteDeletions(for: valid.userID).isEmpty)
+    #expect(store.isDeleted(ids[0]) && store.owner(of: ids[0]) == nil)
+    let silent = Stub.client(logins: logins) { _ in Issue.record("もう送るものはない"); return nil }
+    #expect(await syncPendingRuns(store: store, client: silent) == .done)
+}
+
+@Test func neverSentRunIsDeletedWithoutAServer() async throws {
+    let store = try makeStore([run()])
+    try store.delete(store.all()[0].header.id)
+    let client = Stub.client(logins: MemoryLogins(valid)) { _ in Issue.record("送ってはいけない"); return nil }
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+}
+
+@Test func deletingWhileSendingIsNotLost() async throws {
+    let store = try makeStore([run(), run(3600), run(7200)]), ids = store.all().reversed().map(\.header.id)
+    let client = Stub.client(logins: MemoryLogins(valid)) { request in
+        if request.httpMethod == "DELETE" { return (204, "") }
+        #expect(!request.url!.path.contains(ids[2].uuidString.lowercased())) // 送る前に消した記録は送らない
+        if request.url!.path.contains(ids[0].uuidString.lowercased()) {
+            for id in [ids[0], ids[2]] { try! store.delete(id) }
+            try! store.deleteRoute(ids[1])
+        } else {
+            #expect(body(request)["gps"] is NSNull && !(body(request)["score"] is NSNull))
+        }
+        return (200, saved)
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(store.pendingDeletions(for: valid.userID).contains(ids[0])) // 次の送信で消す
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(store.pendingDeletions(for: valid.userID).isEmpty && store.pendingRouteDeletions(for: valid.userID).isEmpty)
+    #expect(store.all().map(\.header.id) == [ids[1]] && !store.isSynced(ids[0]))
+}
+
 // MARK: Google ログイン
 
 private func query(_ url: URL) -> [String: String] {
@@ -363,6 +417,28 @@ struct ServerTests {
         try await APIClient(baseURL: server!, logins: logins).grantHeartRateConsent(as: user)
         #expect(await sync() == .done)
         #expect(try await onServer() == bpm)
+    }
+
+    @Test func deletionsReachTheServer() async throws {
+        let store = try makeStore([run(), run(3600), run(7200)]), (client, logins) = try await login(), user = client.userID!
+        let runs = store.all(), ids = runs.map(\.header.id)
+        func path(_ id: UUID) -> String { "runs/\(id.uuidString.lowercased())" }
+        _ = try await client.upload(runs[2], as: user) // 位置ごと保存されたが、応答が届かなかった
+        try store.deleteRoute(ids[2])
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        #expect(try await get(path(ids[2]) + "/series", logins)["gps"] is NSNull)
+
+        try store.delete(ids[0])
+        try store.deleteRoute(ids[1])
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        #expect(try await get(path(ids[0]), logins)["code"] as? String == "not_found")
+        #expect((try await get("runs", logins)["items"] as? [Any])?.count == 2)
+        for id in ids[1...] {
+            let detail = try await get(path(id), logins), local = try #require(store.load(id))
+            #expect(try await get(path(id) + "/series", logins)["gps"] is NSNull)
+            #expect(abs((detail["distance_m"] as! Double) - local.distanceM) < 0.01 && detail["gps_deleted_at"] is String)
+            #expect((detail["score"] as? [String: Any])?["total"] as? Int == local.score?.total && local.score != nil)
+        }
     }
 
     @Test func lostResponseStillDeliversHeartRate() async throws {

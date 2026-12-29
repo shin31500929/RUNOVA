@@ -62,6 +62,12 @@ public struct Fix: Codable, Hashable, Sendable {
     }
 }
 
+/// GPS ログを消す前に確定した結果。位置は含まない
+public struct RouteSummary: Codable, Hashable, Sendable {
+    public let distanceM: Double
+    public let splits: [Split]
+}
+
 /// 走行中に起きたこと。端末にはこの列だけを保存し、距離やスコアは毎回ここから計算する。
 public enum Event: Codable, Hashable, Sendable {
     case start(RunHeader)
@@ -77,10 +83,12 @@ public enum Event: Codable, Hashable, Sendable {
     /// 異常終了の後に記録を再開した
     case recovered(ms: Int)
     case end(ms: Int)
+    /// GPS ログを消した記録で、位置の代わりに残す結果
+    case routeDeleted(RouteSummary)
 
     var ms: Int {
         switch self {
-        case .start: 0
+        case .start, .routeDeleted: 0
         case .fix(let fix): fix.ms
         case .heartRate(let ms, _), .cadence(let ms, _), .systemDistance(let ms, _), .battery(let ms, _),
              .pause(let ms), .resume(let ms), .recovered(let ms), .end(let ms): ms

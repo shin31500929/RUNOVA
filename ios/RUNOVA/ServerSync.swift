@@ -52,6 +52,7 @@ final class ServerSync {
     /// 送信が終わるたびに画面へ反映されるよう、必ず isSyncing を読む。
     func status(of run: RunState) -> Status {
         let sending = isSyncing
+        if store.isRouteDeletionPending(run.header.id) { return sending ? .sending : .pending }
         if store.isSynced(run.header.id) { return .synced }
         if store.isRejected(run.header.id) { return .rejected }
         return sending ? .sending : .pending

@@ -47,7 +47,8 @@ extension PhoneSync: WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        guard let id = (userInfo["saved"] as? String).flatMap(UUID.init) else { return }
-        Task { @MainActor in confirmed(id) }
+        if let id = (userInfo["saved"] as? String).flatMap(UUID.init) { Task { @MainActor in confirmed(id) } }
+        // iPhone で記録か GPS ログを消した。Watch に残る控えも消す
+        if let id = (userInfo["deleted"] as? String).flatMap(UUID.init) { Task { @MainActor in try? store.delete(id) } }
     }
 }

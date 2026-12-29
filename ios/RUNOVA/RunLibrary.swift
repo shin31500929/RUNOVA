@@ -9,6 +9,7 @@ final class RunLibrary: NSObject {
     private(set) var runs: [RunState] = []
     private(set) var importFailed = false
     @ObservationIgnored var onImport: () -> Void = {}
+    @ObservationIgnored var onDelete: () -> Void = {}
     @ObservationIgnored private nonisolated let store: RunStore
 
     init(store: RunStore) {
@@ -23,6 +24,25 @@ final class RunLibrary: NSObject {
 
     func reload() { runs = store.visible() }
     func file(for run: RunState) -> URL { store.url(for: run.header.id) }
+
+    func delete(_ run: RunState) throws {
+        defer { reload() }
+        try store.delete(run.header.id)
+        deleted(run)
+    }
+
+    /// 地図などに使う位置だけを消す。距離やスコアは残る
+    func deleteRoute(of run: RunState) throws {
+        defer { reload() }
+        try store.deleteRoute(run.header.id)
+        deleted(run)
+    }
+
+    private func deleted(_ run: RunState) {
+        // Watch には転送後も控えが残っている
+        if run.header.device == .watch, WCSession.isSupported() { WCSession.default.transferUserInfo(["deleted": run.header.id.uuidString]) }
+        onDelete()
+    }
 
     private func received(failed: Bool) {
         importFailed = failed
@@ -39,7 +59,10 @@ extension RunLibrary: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
         // 届いたファイルはこの処理を抜けると消えるため、先に保存する
         let id = try? store.importFile(file.fileURL)
-        if let id { session.transferUserInfo(["saved": id.uuidString]) }
+        if let id {
+            let isDeleted = store.isDeleted(id) || store.load(id)?.isRouteDeleted == true
+            session.transferUserInfo([isDeleted ? "deleted" : "saved": id.uuidString])
+        }
         Task { @MainActor in received(failed: id == nil) }
     }
 }

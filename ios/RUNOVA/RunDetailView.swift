@@ -5,8 +5,12 @@ import SwiftUI
 
 struct RunDetailView: View {
     let run: RunState
-    let file: URL
+    let library: RunLibrary
     let status: ServerSync.Status?
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsDeletion = false
+    @State private var confirmsRouteDeletion = false
+    @State private var deletionFailed = false
 
     var body: some View {
         List {
@@ -50,18 +54,56 @@ struct RunDetailView: View {
                 }
             }
             diagnostics
+            deletion
         }
         .monospacedDigit()
         .navigationTitle(run.header.startedAt.formatted(date: .abbreviated, time: .shortened))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ShareLink(item: file) }
+        .alert("削除できませんでした", isPresented: $deletionFailed) {} message: { Text("もう一度お試しください") }
+        .toolbar { ShareLink(item: library.file(for: run)) }
+    }
+
+    private var deletion: some View {
+        Section {
+            if run.isRouteDeleted {
+                LabeledContent("GPSログ", value: "削除済み")
+            } else {
+                Button("GPSログだけを削除", role: .destructive) { confirmsRouteDeletion = true }
+                    .confirmationDialog("GPSログを削除します", isPresented: $confirmsRouteDeletion, titleVisibility: .visible) {
+                        Button("GPSログを削除", role: .destructive) { attempt { try library.deleteRoute(of: run) } }
+                    } message: {
+                        Text("地図は表示できなくなります。距離、時間、区間、スコアは残ります。元に戻せません。\(serverNote)")
+                    }
+            }
+            Button("記録を削除", role: .destructive) { confirmsDeletion = true }
+                .confirmationDialog("この記録を削除します", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+                    Button("記録を削除", role: .destructive) {
+                        attempt {
+                            try library.delete(run)
+                            dismiss()
+                        }
+                    }
+                } message: {
+                    Text("履歴と集計からも消えます。元に戻せません。\(serverNote)")
+                }
+        } footer: {
+            if run.header.device == .watch { Text("ヘルスケアに保存されたワークアウトは、ここでは削除されません。") }
+        }
+    }
+
+    private var serverNote: String { status == nil ? "" : "サーバーからは、通信できるときに削除します。" }
+
+    private func attempt(_ action: () throws -> Void) {
+        do { try action() } catch { deletionFailed = true }
     }
 
     /// 試走で計測の質を確かめるための値。製品版では外す。
     private var diagnostics: some View {
         Section("計測の診断") {
-            LabeledContent("位置の数", value: "\(run.fixCount)（精度不足 \(run.weakFixCount)）")
-            LabeledContent("最長の欠け", value: "\(run.longestGapMs / 1000)秒")
+            if !run.isRouteDeleted {
+                LabeledContent("位置の数", value: "\(run.fixCount)（精度不足 \(run.weakFixCount)）")
+                LabeledContent("最長の欠け", value: "\(run.longestGapMs / 1000)秒")
+            }
             LabeledContent("心拍数の数", value: "\(run.heartRates.count)")
             LabeledContent("ケイデンスの数", value: "\(run.cadences.count)")
             LabeledContent("異常終了からの再開", value: "\(run.recoveries)回")
