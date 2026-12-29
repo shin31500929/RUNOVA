@@ -1,0 +1,89 @@
+import Foundation
+
+public enum Device: String, Codable, Sendable { case iphone, watch }
+
+public struct Goal: Codable, Hashable, Sendable {
+    public enum Target: Codable, Hashable, Sendable {
+        case distance(meters: Double)
+        case duration(seconds: Int)
+    }
+    public var target: Target
+    /// 秒/km
+    public var paceS: Int
+
+    public init(target: Target, paceS: Int) {
+        self.target = target
+        self.paceS = paceS
+    }
+
+    /// 目標に対する割合。1 以上なら達成。
+    public func progress(distanceM: Double, movingMs: Int) -> Double {
+        switch target {
+        case .distance(let meters): distanceM / meters
+        case .duration(let seconds): Double(movingMs) / Double(seconds * 1000)
+        }
+    }
+}
+
+public struct RunHeader: Codable, Hashable, Sendable {
+    public let id: UUID
+    public let device: Device
+    public let startedAt: Date
+    public let timeZone: String
+    public let goal: Goal
+
+    public init(id: UUID = UUID(), device: Device, startedAt: Date, timeZone: String = TimeZone.current.identifier, goal: Goal) {
+        self.id = id
+        self.device = device
+        self.startedAt = startedAt
+        self.timeZone = timeZone
+        self.goal = goal
+    }
+}
+
+public struct Fix: Codable, Hashable, Sendable {
+    /// 開始からの経過時間。一時停止中も進む（API の elapsed_ms と同じ）
+    public let ms: Int
+    public let lat: Double
+    public let lon: Double
+    public let alt: Double
+    /// 水平精度（m）。負なら無効な位置
+    public let acc: Double
+
+    public init(ms: Int, lat: Double, lon: Double, alt: Double, acc: Double) {
+        (self.ms, self.lat, self.lon, self.alt, self.acc) = (ms, lat, lon, alt, acc)
+    }
+
+    func distance(to other: Fix) -> Double {
+        let rad = Double.pi / 180
+        let dLat = (other.lat - lat) * rad, dLon = (other.lon - lon) * rad
+        let h = pow(sin(dLat / 2), 2) + cos(lat * rad) * cos(other.lat * rad) * pow(sin(dLon / 2), 2)
+        return 2 * 6_371_008.8 * asin(min(1, sqrt(h)))
+    }
+}
+
+/// 走行中に起きたこと。端末にはこの列だけを保存し、距離やスコアは毎回ここから計算する。
+public enum Event: Codable, Hashable, Sendable {
+    case start(RunHeader)
+    case fix(Fix)
+    case heartRate(ms: Int, bpm: Int)
+    case cadence(ms: Int, spm: Double)
+    /// OS が推定した累計距離。GPS から計算した距離との比較用
+    case systemDistance(ms: Int, meters: Double)
+    /// 電池残量（0〜1）
+    case battery(ms: Int, level: Double)
+    case pause(ms: Int)
+    case resume(ms: Int)
+    /// 異常終了の後に記録を再開した
+    case recovered(ms: Int)
+    case end(ms: Int)
+
+    var ms: Int {
+        switch self {
+        case .start: 0
+        case .fix(let fix): fix.ms
+        case .heartRate(let ms, _), .cadence(let ms, _), .systemDistance(let ms, _), .battery(let ms, _),
+             .pause(let ms), .resume(let ms), .recovered(let ms), .end(let ms): ms
+        }
+    }
+}

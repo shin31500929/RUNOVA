@@ -1,0 +1,162 @@
+import Foundation
+import Testing
+@testable import RunCore
+
+private let start = Date(timeIntervalSince1970: 1_800_000_000)
+private let goal = Goal(target: .distance(meters: 1500), paceS: 360)
+private func header(_ goal: Goal = goal) -> RunHeader { RunHeader(device: .watch, startedAt: start, timeZone: "Asia/Tokyo", goal: goal) }
+/// 出発点から東へ meters 進んだ位置
+private func fix(_ second: Double, _ meters: Double, acc: Double = 5) -> Event {
+    let lon = 139.7 + meters / (6_371_008.8 * cos(35.0 * .pi / 180)) * 180 / .pi
+    return .fix(Fix(ms: Int(second * 1000), lat: 35, lon: lon, alt: 10, acc: acc))
+}
+private func state(_ events: [Event], goal: Goal = goal) -> RunState { RunState(events: [.start(header(goal))] + events)! }
+private func temporaryStore() throws -> RunStore {
+    try RunStore(directory: FileManager.default.temporaryDirectory.appending(path: "runcore-\(UUID())"))
+}
+
+@Test func distanceSplitsAndScore() throws {
+    // 6:00、6:18、6:36 で 500m ずつ走る。要件定義書の計算例
+    var events: [Event] = [], t = 0.0, m = 0.0
+    events.append(fix(0, 0))
+    for seconds in [180, 189, 198] {
+        for _ in 0..<seconds { t += 1; m += 500 / Double(seconds); events.append(fix(t, m)) }
+    }
+    events.append(fix(t + 3, m + 1500 / 198)) // 同じ速さで少し進み、1500m を確定させる
+    events.append(.end(ms: Int(t + 3) * 1000))
+    let run = state(events)
+    #expect(abs(run.distanceM - 1500) < 8)
+    #expect(run.splits.count == 3)
+    #expect(zip(run.splits, [360.0, 378, 396]).allSatisfy { abs($0.paceS - $1) < 3 })
+    #expect(run.goalReached)
+    let score = try #require(run.score)
+    #expect(score.total == 86)
+}
+
+@Test func scoreMatchesSpecification() throws {
+    let splits = [360.0, 378, 396].enumerated().map { Split(number: $0 + 1, distanceM: 500, movingMs: $1 * 500, isValid: true) }
+    let score = try #require(Score(splits: splits, distanceM: 1500, goal: goal, movingMs: 567_000))
+    #expect(score.pace == 57.65 && score.stability == 18.52 && score.goal == 10 && score.total == 86)
+    #expect(Score(splits: splits, distanceM: 999, goal: goal, movingMs: 567_000) == nil)
+    let one = try #require(Score(splits: [splits[0]], distanceM: 1500, goal: goal, movingMs: 540_000))
+    #expect(one.stability == nil && one.total == 100)
+}
+
+@Test func pauseExcludesTimeAndMovement() {
+    var events = (0...100).map { fix(Double($0), Double($0) * 3) }
+    events.append(.pause(ms: 100_000))
+    events += (101...200).map { fix(Double($0), Double($0) * 3) } // 停止中の移動
+    events.append(.resume(ms: 200_000))
+    events.append(fix(150, 450)) // 停止中の位置が遅れて届いた
+    events += (200...300).map { fix(Double($0), 600 + Double($0 - 200) * 3) }
+    events.append(.end(ms: 300_000))
+    let run = state(events)
+    #expect(run.movingMs == 200_000)
+    #expect(abs(run.distanceM - 600) < 10)
+    #expect(run.segments.count == 2)
+    #expect(run.averagePaceS.map { abs($0 - 333) < 6 } == true)
+}
+
+@Test func endingWhilePausedDoesNotCountThePause() {
+    let run = state([fix(0, 0), fix(10, 30), .pause(ms: 10_000), .end(ms: 60_000)])
+    #expect(run.movingMs == 10_000 && run.isFinished)
+}
+
+@Test func noiseIsNotCounted() {
+    // 立ち止まって 2m ほど揺れても 0m。遠くへ飛んだ点と精度の悪い点も使わない
+    let still = state((0...300).map { fix(Double($0), $0 % 2 == 0 ? 0 : 2) })
+    #expect(still.distanceM == 0)
+    var events = (0...100).map { fix(Double($0), Double($0) * 3) }
+    events.insert(fix(50.5, 5000), at: 51)
+    events.insert(fix(70.5, 400, acc: 80), at: 72)
+    let run = state(events)
+    #expect(abs(run.distanceM - 300) < 6)
+    #expect(run.weakFixCount == 1 && run.segments.count == 1)
+}
+
+@Test func gapStartsNewSegmentAndInvalidatesSplit() {
+    var events = (0...200).map { fix(Double($0), Double($0) * 3) }
+    events += (240...600).map { fix(Double($0), Double($0) * 3) }
+    events.append(.end(ms: 600_000))
+    let run = state(events)
+    #expect(abs(run.distanceM - 1800) < 6)
+    #expect(run.segments.count == 2 && run.longestGapMs == 40_000)
+    #expect(run.splits.map(\.isValid) == [true, false, true, true])
+}
+
+@Test func gpsWarnings() {
+    var run = state([fix(0, 0), fix(1, 3, acc: 40)])
+    #expect(run.gpsStatus(at: 10_999) == .good && run.gpsStatus(at: 11_000) == .weak)
+    #expect(run.gpsStatus(at: 61_000) == .lost)
+    run.apply(fix(62, 180))
+    #expect(run.gpsStatus(at: 62_000) == .good)
+    run.apply(.pause(ms: 63_000))
+    #expect(run.gpsStatus(at: 500_000) == .good)
+    run.apply(.resume(ms: 500_000))
+    #expect(run.gpsStatus(at: 501_000) == .good && run.gpsStatus(at: 560_000) == .lost)
+    #expect(state([]).gpsStatus(at: 60_000) == .lost)
+}
+
+@Test func currentPaceFollowsRecentSpeed() {
+    var events = (0...100).map { fix(Double($0), Double($0) * 2) }
+    events += (101...160).map { fix(Double($0), 200 + Double($0 - 100) * 4) }
+    let run = state(events)
+    #expect(run.currentPaceS(at: 160_000).map { abs($0 - 250) < 5 } == true)
+    #expect(run.currentPaceS(at: 200_000) == nil)
+}
+
+@Test func journalSurvivesInterruption() throws {
+    let store = try temporaryStore(), header = header()
+    var journal: Journal? = try store.create(header)
+    // 1 秒ごとに記録し、保存されていない分を残したまま落ちる
+    for second in 0...97 {
+        try journal?.append(fix(Double(second), Double(second) * 3))
+        try journal?.flushIfNeeded(now: start.addingTimeInterval(Double(second)))
+    }
+    journal = nil
+    let interrupted = try #require(store.load(header.id))
+    #expect(!interrupted.isFinished && 97_000 - interrupted.lastMs <= 5000)
+
+    // 書きかけの行があっても、続きを正しく追記できる
+    let file = try FileHandle(forWritingTo: store.url(for: header.id))
+    try file.seekToEnd()
+    try file.write(contentsOf: Data(#"{"fix":{"_0":{"ms":98"#.utf8))
+    try file.close()
+    let resumed = try store.reopen(header.id)
+    try resumed.append(.recovered(ms: 110_000))
+    try resumed.append(fix(110, 330))
+    try resumed.append(.end(ms: 111_000))
+    try resumed.flush()
+    let run = try #require(store.load(header.id))
+    #expect(run.isFinished && run.recoveries == 1 && abs(run.distanceM - 330) < 6)
+}
+
+@Test func importIsIdempotent() throws {
+    let watch = try temporaryStore(), phone = try temporaryStore(), header = header()
+    let journal = try watch.create(header)
+    try journal.append(.heartRate(ms: 1000, bpm: 140))
+    try journal.flush()
+    #expect(throws: RunStore.ImportError.self) { try phone.importFile(watch.url(for: header.id)) } // 走行中
+    try journal.append(.end(ms: 2000))
+    try journal.flush()
+    for _ in 0..<3 { #expect(try phone.importFile(watch.url(for: header.id)) == header.id) }
+    #expect(phone.all().count == 1 && phone.all()[0].heartRates.count == 1)
+    #expect(!watch.isSynced(header.id))
+    try watch.markSynced(header.id)
+    #expect(watch.isSynced(header.id) && watch.all().count == 1)
+}
+
+@Test func twoHourRunIsSmallAndFast() throws {
+    let store = try temporaryStore(), header = header()
+    let journal = try store.create(header)
+    for second in 0...7200 {
+        try journal.append(fix(Double(second), Double(second) * 3))
+        if second % 5 == 0 { try journal.append(.heartRate(ms: second * 1000, bpm: 150)) }
+    }
+    try journal.append(.end(ms: 7_200_000))
+    try journal.flush()
+    let size = try Data(contentsOf: store.url(for: header.id)).count
+    let clock = ContinuousClock(), elapsed = try clock.measure { _ = try #require(store.load(header.id)) }
+    print("2時間分: \(size / 1024)KB、読み込み \(elapsed)")
+    #expect(size < 2_000_000)
+}

@@ -1,0 +1,16 @@
+// 実機で動かすときは、Local.xcconfig（Git には入らない）に DEVELOPMENT_TEAM = <チームID> を書く
+#include? "Local.xcconfig"
+
+APP_BUNDLE_ID = com.shin31500929.runova
+PRODUCT_NAME = $(TARGET_NAME)
+MARKETING_VERSION = 0.1
+CURRENT_PROJECT_VERSION = 1
+SWIFT_VERSION = 6.0
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+WATCHOS_DEPLOYMENT_TARGET = 11.0
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+INFOPLIST_KEY_CFBundleDisplayName = RUNOVA
+INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = 走行した距離、ペース、ルートを記録するために使います。
+INFOPLIST_KEY_NSMotionUsageDescription = ケイデンス（1分あたりの歩数）を記録するために使います。

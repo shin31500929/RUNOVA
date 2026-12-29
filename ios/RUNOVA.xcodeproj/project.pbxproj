@@ -1,0 +1,327 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		52554E4F564100000000000C = {
+			isa = PBXBuildFile;
+			productRef = 52554E4F564100000000000B;
+		};
+		52554E4F5641000000000014 = {
+			isa = PBXBuildFile;
+			fileRef = 52554E4F5641000000000008;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		52554E4F564100000000001A = {
+			isa = PBXBuildFile;
+			productRef = 52554E4F5641000000000019;
+		};
+		52554E4F5641000000000017 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 52554E4F5641000000000016;
+			proxyType = 1;
+			remoteGlobalIDString = 52554E4F5641000000000013;
+			remoteInfo = RUNOVAWatch;
+		};
+		52554E4F5641000000000015 = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				52554E4F5641000000000014,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F5641000000000005 = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper;
+			path = RunCore;
+			sourceTree = "<group>";
+		};
+		52554E4F5641000000000007 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = RUNOVA.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		52554E4F5641000000000008 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = RUNOVAWatch.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		52554E4F5641000000000001 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RUNOVA;
+			sourceTree = "<group>";
+		};
+		52554E4F5641000000000002 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RUNOVAWatch;
+			sourceTree = "<group>";
+		};
+		52554E4F5641000000000003 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		52554E4F5641000000000004 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Config;
+			sourceTree = "<group>";
+		};
+		52554E4F564100000000000E = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				52554E4F564100000000000C,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F564100000000001C = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				52554E4F564100000000001A,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F5641000000000009 = {
+			isa = PBXGroup;
+			children = (
+				52554E4F5641000000000007,
+				52554E4F5641000000000008,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		52554E4F564100000000000A = {
+			isa = PBXGroup;
+			children = (
+				52554E4F5641000000000001,
+				52554E4F5641000000000002,
+				52554E4F5641000000000003,
+				52554E4F5641000000000005,
+				52554E4F5641000000000004,
+				52554E4F5641000000000009,
+			);
+			sourceTree = "<group>";
+		};
+		52554E4F5641000000000013 = {
+			isa = PBXNativeTarget;
+			name = RUNOVAWatch;
+			productName = RUNOVAWatch;
+			productReference = 52554E4F5641000000000008;
+			productType = "com.apple.product-type.application";
+			buildConfigurationList = 52554E4F5641000000000012;
+			buildPhases = (
+				52554E4F564100000000000D,
+				52554E4F564100000000000E,
+				52554E4F564100000000000F,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				52554E4F5641000000000002,
+				52554E4F5641000000000003,
+			);
+			packageProductDependencies = (
+				52554E4F564100000000000B,
+			);
+		};
+		52554E4F5641000000000021 = {
+			isa = PBXNativeTarget;
+			name = RUNOVA;
+			productName = RUNOVA;
+			productReference = 52554E4F5641000000000007;
+			productType = "com.apple.product-type.application";
+			buildConfigurationList = 52554E4F5641000000000020;
+			buildPhases = (
+				52554E4F564100000000001B,
+				52554E4F564100000000001C,
+				52554E4F564100000000001D,
+				52554E4F5641000000000015,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				52554E4F5641000000000018,
+			);
+			fileSystemSynchronizedGroups = (
+				52554E4F5641000000000001,
+				52554E4F5641000000000003,
+			);
+			packageProductDependencies = (
+				52554E4F5641000000000019,
+			);
+		};
+		52554E4F5641000000000016 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = 52554E4F5641000000000024;
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ja,
+				Base,
+			);
+			mainGroup = 52554E4F564100000000000A;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				52554E4F5641000000000006,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 52554E4F5641000000000009;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				52554E4F5641000000000021,
+				52554E4F5641000000000013,
+			);
+		};
+		52554E4F564100000000000F = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F564100000000001D = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F564100000000000D = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F564100000000001B = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52554E4F5641000000000018 = {
+			isa = PBXTargetDependency;
+			target = 52554E4F5641000000000013;
+			targetProxy = 52554E4F5641000000000017;
+		};
+		52554E4F5641000000000010 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+			};
+			baseConfigurationReferenceAnchor = 52554E4F5641000000000004;
+			baseConfigurationReferenceRelativePath = Watch.xcconfig;
+		};
+		52554E4F5641000000000011 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+			};
+			baseConfigurationReferenceAnchor = 52554E4F5641000000000004;
+			baseConfigurationReferenceRelativePath = Watch.xcconfig;
+		};
+		52554E4F564100000000001E = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+			};
+			baseConfigurationReferenceAnchor = 52554E4F5641000000000004;
+			baseConfigurationReferenceRelativePath = iPhone.xcconfig;
+		};
+		52554E4F564100000000001F = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+			};
+			baseConfigurationReferenceAnchor = 52554E4F5641000000000004;
+			baseConfigurationReferenceRelativePath = iPhone.xcconfig;
+		};
+		52554E4F5641000000000022 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				ENABLE_TESTABILITY = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+		};
+		52554E4F5641000000000023 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+		};
+		52554E4F5641000000000012 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				52554E4F5641000000000010,
+				52554E4F5641000000000011,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		52554E4F5641000000000020 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				52554E4F564100000000001E,
+				52554E4F564100000000001F,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		52554E4F5641000000000024 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				52554E4F5641000000000022,
+				52554E4F5641000000000023,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		52554E4F5641000000000006 = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RunCore;
+		};
+		52554E4F564100000000000B = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RunCore;
+		};
+		52554E4F5641000000000019 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RunCore;
+		};
+	};
+	rootObject = 52554E4F5641000000000016;
+}
