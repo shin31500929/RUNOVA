@@ -8,13 +8,9 @@ struct SplashView: View {
     @State private var climb = 0.0
 
     var body: some View {
-        let progress = reducesMotion ? 1 : climb
         ZStack {
             Color(.splashBackground)
-            Image(.splashLogo).overlay {
-                Trail(progress: progress).stroke(.white.opacity(0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                Star(progress: progress).fill(.white)
-            }
+            Emblem(progress: reducesMotion ? 1 : climb)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -26,6 +22,18 @@ struct SplashView: View {
                 // 起動直後は描き始めが遅れることがあるため、時間ではなく着いたことで閉じる
                 withAnimation(.easeInOut(duration: 0.9)) { climb = 1 } completion: { onFinish() }
             }
+        }
+    }
+}
+
+/// ロゴと星。progress が 1 で、星が定位置に着いた完成形になる
+struct Emblem: View {
+    let progress: Double
+
+    var body: some View {
+        Image(.splashLogo).overlay {
+            Trail(progress: progress).stroke(.white.opacity(0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            Star(progress: progress).fill(.white)
         }
     }
 }
