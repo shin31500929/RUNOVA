@@ -441,6 +441,28 @@ struct ServerTests {
         }
     }
 
+    @Test func deletedAccountCanStartOver() async throws {
+        let store = try makeStore([run(), run(3600)]), name = "dev:\(UUID())", logins = MemoryLogins()
+        let client = APIClient(baseURL: server!, logins: logins)
+        func login() async throws -> UUID { try await client.login(provider: "google", idToken: name, nonce: UUID().uuidString).id }
+        let user = try await login()
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        let old = logins.load()
+        try await client.deleteAccount(user)
+        #expect(logins.load() == nil)
+        logins.save(old) // 応答が届かなかったとして、もう一度送る
+        try await client.deleteAccount(user)
+        logins.save(old)
+        await #expect(throws: APIError.loginRequired) { try await client.me() }
+        try store.forget(user, deletingRuns: false)
+
+        // 登録し直すと別のアカウントになり、残した記録を送れる
+        let new = try await login()
+        #expect(new != user)
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        #expect((try await get("runs", logins)["items"] as? [Any])?.count == 2 && store.visible().count == 2)
+    }
+
     @Test func lostResponseStillDeliversHeartRate() async throws {
         let store = try makeStore([run(meters: 300)]), (client, logins) = try await login(), user = client.userID!
         _ = try await client.upload(store.all()[0], as: user) // 保存されたが、応答が届かず印が付かなかった

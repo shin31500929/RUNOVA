@@ -84,6 +84,14 @@ public actor APIClient {
         return me
     }
 
+    /// アカウントとサーバー上の全データを消し、この端末からもログアウトする。
+    /// サーバーは、応答が届かずに送り直した場合も成功を返す。
+    public func deleteAccount(_ userID: UUID) async throws {
+        struct Body: Encodable { let confirm = true }
+        _ = try await authorized("POST", "me/deletion", body: Body(), as: userID)
+        if store.load()?.userID == userID { try? store.save(nil) } // 残っても、次の通信で無効とわかり消える
+    }
+
     // MARK: 心拍数の同意
 
     /// まだ確かめていなければ外側が nil、同意がなければ内側が nil

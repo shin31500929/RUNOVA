@@ -9,6 +9,7 @@
 | POST /v1/auth/logout | ログアウト |
 | GET /v1/me | 自分の情報 |
 | PATCH /v1/me | プロフィールの変更 |
+| POST /v1/me/deletion | アカウントと全データの削除（Apple 側の連携解除は未実装） |
 | PUT /v1/runs/{run_id} | 走行の保存・更新 |
 | GET /v1/runs | 履歴の一覧 |
 | GET /v1/runs/{run_id} | 走行の詳細 |

@@ -8,6 +8,7 @@ struct RunListView: View {
     let sync: ServerSync?
     @State private var showsRecorder = false
     @State private var showsConsent = false
+    @State private var showsAccountDeletion = false
 
     var body: some View {
         NavigationStack {
@@ -56,7 +57,7 @@ struct RunListView: View {
                 }
             }
             .navigationTitle("履歴")
-            .toolbar { if let sync { AccountMenu(sync: sync, showsConsent: $showsConsent) } }
+            .toolbar { if let sync { AccountMenu(sync: sync, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
                     RunDetailView(run: run, library: library, status: sync?.status(of: run))
@@ -74,6 +75,7 @@ struct RunListView: View {
         }
         .fullScreenCover(isPresented: $showsRecorder) { RecordView(recorder: recorder) }
         .sheet(isPresented: $showsConsent) { if let sync { HeartRateConsentView(sync: sync) } }
+        .sheet(isPresented: $showsAccountDeletion) { if let sync { AccountDeletionView(sync: sync) } }
     }
 
     /// 心拍数のある記録が端末にあり、まだ選んでいない（または説明が変わった）ときだけ知らせる
@@ -86,6 +88,7 @@ struct RunListView: View {
 private struct AccountMenu: View {
     @Bindable var sync: ServerSync
     @Binding var showsConsent: Bool
+    @Binding var showsAccountDeletion: Bool
     @Environment(\.webAuthenticationSession) private var webAuthentication
 
     var body: some View {
@@ -94,6 +97,8 @@ private struct AccountMenu: View {
                 Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
                 Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
                 Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
+                Divider()
+                Button("アカウントを削除", systemImage: "trash", role: .destructive) { showsAccountDeletion = true }
             } else {
                 if ServerSync.isGoogleAvailable { Button("Googleでログイン") { Task { await loginWithGoogle() } } }
                 #if DEBUG

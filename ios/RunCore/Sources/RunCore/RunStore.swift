@@ -191,6 +191,29 @@ public struct RunStore: Sendable {
         try Data(user.uuidString.utf8).write(to: directory.appending(path: "last-user"), options: .atomic)
     }
 
+    /// サーバーのアカウントを消した後に、そのアカウントとのつながりを端末から消す。
+    /// 記録を残すなら、ログインする前に走った記録と同じ「持ち主なし」に戻す。残さないなら、走り終えた記録を消す。
+    /// 消した記録は onDelete に渡す。1 件の失敗でほかを止めず、最後にエラーを投げる。
+    public func forget(_ user: UUID, deletingRuns: Bool, onDelete: (UUID) -> Void = { _ in }) throws {
+        var failure: (any Error)?
+        for id in Set(ids(with: "jsonl") + ids(with: "owner")) {
+            let hasOwner = FileManager.default.fileExists(atPath: mark(id, "owner").path)
+            guard hasOwner ? owner(of: id) == user : !isDeleted(id) else { continue }
+            do {
+                // 走っている途中の記録は消さない
+                if deletingRuns, !isDeleted(id), load(id)?.isFinished != false {
+                    try delete(id)
+                    onDelete(id)
+                }
+                try removeFiles(of: id, kinds: ["synced", "rejected", "route-deletion", "owner"])
+            } catch { failure = error }
+        }
+        if lastUser == user {
+            do { try FileManager.default.removeItem(at: directory.appending(path: "last-user")) } catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
     /// 履歴に出す記録。別のアカウントの記録は、端末には残るが見せない。
     public func visible() -> [RunState] {
         let user = lastUser
