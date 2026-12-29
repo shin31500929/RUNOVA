@@ -22,6 +22,14 @@ type tokens struct {
 	RefreshTokenExpiresAt time.Time `json:"refresh_token_expires_at"`
 }
 
+var displayNameError = run.FieldError{Field: "display_name", Message: "1から50文字にしてください"}
+
+// validDisplayName には、前後の空白を除いた名前を渡す。
+func validDisplayName(name string) bool {
+	n := utf8.RuneCountInString(name)
+	return n >= 1 && n <= 50 && !strings.ContainsRune(name, 0)
+}
+
 func (s *Server) issue(session store.Session, refreshToken string) (tokens, error) {
 	access, expires, err := s.access.Issue(auth.Identity{UserID: session.UserID, SessionID: session.ID}, time.Now())
 	return tokens{access, expires, refreshToken, session.ExpiresAt.UTC()}, err
@@ -51,8 +59,8 @@ func (s *Server) createSession(c *gin.Context) error {
 	if utf8.RuneCountInString(in.Nonce) < 16 {
 		errs = append(errs, run.FieldError{Field: "nonce", Message: "16文字以上にしてください"})
 	}
-	if n := utf8.RuneCountInString(name); n < 1 || n > 50 || strings.ContainsRune(name, 0) {
-		errs = append(errs, run.FieldError{Field: "display_name", Message: "1から50文字にしてください"})
+	if !validDisplayName(name) {
+		errs = append(errs, displayNameError)
 	}
 	if errs != nil {
 		return invalid(errs...)
@@ -123,4 +131,37 @@ func (s *Server) getMe(c *gin.Context) error {
 	}
 	c.JSON(http.StatusOK, me)
 	return nil
+}
+
+func (s *Server) updateMe(c *gin.Context) error {
+	var in struct {
+		DisplayName        run.Nullable[string] `json:"display_name"`
+		DefaultTargetPaceS run.Nullable[int32]  `json:"default_target_pace_s"`
+	}
+	if err := decode(c, maxSmallBody, &in); err != nil {
+		return err
+	}
+	name, pace := in.DisplayName, in.DefaultTargetPaceS
+	if !name.Set && !pace.Set {
+		return invalid(run.FieldError{Field: "body", Message: "変更する項目を1つ以上送ってください"})
+	}
+	var errs []run.FieldError
+	if name.Set {
+		if name.Value != nil {
+			*name.Value = strings.TrimSpace(*name.Value)
+		}
+		if name.Value == nil || !validDisplayName(*name.Value) {
+			errs = append(errs, displayNameError)
+		}
+	}
+	if p := pace.Value; p != nil && (*p < 120 || *p > 1800) {
+		errs = append(errs, run.FieldError{Field: "default_target_pace_s", Message: "120から1800、未設定に戻すならnullにしてください"})
+	}
+	if errs != nil {
+		return invalid(errs...)
+	}
+	if err := s.store.UpdateMe(c.Request.Context(), identity(c).UserID, name.Value, pace.Set, pace.Value); err != nil {
+		return err
+	}
+	return s.getMe(c)
 }

@@ -156,3 +156,16 @@ func (s *Store) Me(ctx context.Context, userID uuid.UUID) (me Me, err error) {
 	}
 	return me, err
 }
+
+// UpdateMe は指定された項目だけを変える。pace は setPace が true のときだけ使い、nil なら未設定に戻す。
+func (s *Store) UpdateMe(ctx context.Context, userID uuid.UUID, displayName *string, setPace bool, pace *int32) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET
+			display_name = coalesce($2, display_name),
+			default_target_pace_s = CASE WHEN $3 THEN $4::int ELSE default_target_pace_s END
+		WHERE id = $1`, userID, displayName, setPace, pace)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrSessionRevoked
+	}
+	return translate(err)
+}

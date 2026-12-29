@@ -297,7 +297,7 @@ paths:
       tags: [stats]
       operationId: getStats
       summary: 週・月・年ごとの集計を取得する
-      description: 走行した土地の日付で集計する。週は月曜始まり。記録のない期間は 0 件で返す。最大 200 期間。
+      description: 走行した土地の日付で集計する。週は月曜始まり。記録のない期間は 0 件で返す。最大 200 期間。最初と最後の期間は、from から to に入る記録だけを数える。
       parameters:
         - { name: unit, in: query, required: true, schema: { type: string, enum: [week, month, year] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
