@@ -1,3 +1,4 @@
+import AuthenticationServices
 import RunCore
 import SwiftUI
 
@@ -55,7 +56,8 @@ struct RunListView: View {
 }
 
 private struct AccountMenu: View {
-    let sync: ServerSync
+    @Bindable var sync: ServerSync
+    @Environment(\.webAuthenticationSession) private var webAuthentication
 
     var body: some View {
         Menu("アカウント", systemImage: sync.isLoggedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle") {
@@ -63,11 +65,23 @@ private struct AccountMenu: View {
                 Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
                 Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
             } else {
+                if ServerSync.isGoogleAvailable { Button("Googleでログイン") { Task { await loginWithGoogle() } } }
                 #if DEBUG
-                if sync.loginFailed { Text("ログインできませんでした。サーバーが動いているか確認してください") }
-                Button("開発用ログイン", systemImage: "hammer") { Task { await sync.developmentLogin() } }
+                ForEach(["A", "B"], id: \.self) { name in
+                    Button("開発用ログイン（\(name)）", systemImage: "hammer") { Task { await sync.developmentLogin(name: name) } }
+                }
                 #endif
             }
+        }
+        .alert("ログイン", isPresented: Binding { sync.loginError != nil } set: { if !$0 { sync.loginError = nil } }) {
+        } message: {
+            Text(sync.loginError ?? "")
+        }
+    }
+
+    private func loginWithGoogle() async {
+        await sync.loginWithGoogle { url, scheme in
+            try await webAuthentication.authenticate(using: url, callback: .customScheme(scheme), additionalHeaderFields: [:])
         }
     }
 }

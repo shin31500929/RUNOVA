@@ -1,14 +1,15 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import RunAPI
 @testable import RunCore
 
-private final class MemoryTokens: TokenStore, @unchecked Sendable {
+private final class MemoryLogins: LoginStore, @unchecked Sendable {
     private let lock = NSLock()
-    private var tokens: Tokens?
-    init(_ tokens: Tokens? = nil) { self.tokens = tokens }
-    func load() -> Tokens? { lock.withLock { tokens } }
-    func save(_ tokens: Tokens?) { lock.withLock { self.tokens = tokens } }
+    private var login: Login?
+    init(_ login: Login? = nil) { self.login = login }
+    func load() -> Login? { lock.withLock { login } }
+    func save(_ login: Login?) { lock.withLock { self.login = login } }
 }
 
 private func run(_ second: TimeInterval = 0, device: Device = .watch, meters: Double = 1600, zone: String = "Asia/Tokyo") -> [Event] {
@@ -65,19 +66,24 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: Reply] = [:]
 
-    static func client(tokens: MemoryTokens, _ reply: @escaping Reply) -> APIClient {
-        let host = UUID().uuidString.lowercased()
-        lock.withLock { replies[host] = reply }
+    static func session(_ reply: @escaping Reply) -> URLSession {
+        let id = UUID().uuidString
+        lock.withLock { replies[id] = reply }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [Stub.self]
-        return APIClient(baseURL: URL(string: "http://\(host)/v1")!, tokens: tokens, session: URLSession(configuration: configuration))
+        configuration.httpAdditionalHeaders = ["X-Stub": id]
+        return URLSession(configuration: configuration)
+    }
+
+    static func client(logins: MemoryLogins, _ reply: @escaping Reply) -> APIClient {
+        APIClient(baseURL: URL(string: "http://stub/v1")!, logins: logins, session: session(reply))
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        guard let (status, body) = Self.lock.withLock({ Self.replies[request.url!.host()!] })!(request) else {
+        guard let (status, body) = Self.lock.withLock({ Self.replies[request.value(forHTTPHeaderField: "X-Stub")!] })!(request) else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
@@ -87,7 +93,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     }
 }
 
-private let valid = Tokens(accessToken: "a", accessTokenExpiresAt: .distantFuture, refreshToken: "r")
+private let valid = Login(userID: UUID(), tokens: Tokens(accessToken: "a", accessTokenExpiresAt: .distantFuture, refreshToken: "r"))
 
 @Test(arguments: [
     (nil, SyncOutcome.retryLater, 0, 0), // 圏外
@@ -102,25 +108,126 @@ private let valid = Tokens(accessToken: "a", accessTokenExpiresAt: .distantFutur
     ((200, "{}"), .done, 3, 0),
 ] as [((Int, String)?, SyncOutcome, Int, Int)])
 func responsesAreHandled(reply: (Int, String)?, outcome: SyncOutcome, synced: Int, rejected: Int) async throws {
-    let store = try makeStore([run(), run(3600), run(7200)]), tokens = MemoryTokens(valid)
-    #expect(await syncPendingRuns(store: store, client: Stub.client(tokens: tokens) { _ in reply }) == outcome)
+    let store = try makeStore([run(), run(3600), run(7200)]), logins = MemoryLogins(valid)
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in reply }) == outcome)
     let ids = store.all().map(\.header.id)
     #expect(ids.count == 3 && ids.filter(store.isSynced).count == synced && ids.filter(store.isRejected).count == rejected)
-    #expect((tokens.load() == nil) == (outcome == .loginRequired))
+    #expect((logins.load() == nil) == (outcome == .loginRequired))
 }
 
 @Test func oneBrokenRunDoesNotBlockOthers() async throws {
     let store = try makeStore([run(), run(3600), run(7200)])
     let broken = store.all()[1].header.id
-    let client = Stub.client(tokens: MemoryTokens(valid)) { $0.url!.path.contains(broken.uuidString.lowercased()) ? (500, "{}") : (200, "{}") }
+    let client = Stub.client(logins: MemoryLogins(valid)) { $0.url!.path.contains(broken.uuidString.lowercased()) ? (500, "{}") : (200, "{}") }
     #expect(await syncPendingRuns(store: store, client: client) == .retryLater)
     #expect(store.all().map(\.header.id).filter { !store.isSynced($0) } == [broken])
 }
 
 @Test func unfinishedRunIsNotSent() async throws {
     let store = try makeStore([run().dropLast()])
-    let client = Stub.client(tokens: MemoryTokens(valid)) { _ in Issue.record("送ってはいけない"); return (200, "{}") }
+    let client = Stub.client(logins: MemoryLogins(valid)) { _ in Issue.record("送ってはいけない"); return (200, "{}") }
     #expect(await syncPendingRuns(store: store, client: client) == .done)
+}
+
+private extension Login {
+    func with(accessToken: String, expiresAt: Date) -> Login {
+        Login(userID: userID, tokens: Tokens(accessToken: accessToken, accessTokenExpiresAt: expiresAt, refreshToken: tokens.refreshToken))
+    }
+}
+
+// MARK: アカウントの切り替え
+
+@Test func runsStayWithTheirOwner() async throws {
+    let store = try makeStore([run()]), other = Login(userID: UUID(), tokens: valid.tokens), logins = MemoryLogins(valid)
+    let first = store.all()[0].header.id
+    #expect(store.visible().count == 1 && store.owner(of: first) == nil)
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in nil }) == .retryLater) // 圏外のまま
+    #expect(store.owner(of: first) == valid.userID && store.visible().count == 1)
+
+    logins.save(nil) // ログアウト中も自分の履歴は見える
+    #expect(store.visible().count == 1)
+
+    logins.save(other)
+    let refusing = Stub.client(logins: logins) { _ in Issue.record("別のアカウントへ送ってはいけない"); return (200, "{}") }
+    #expect(await syncPendingRuns(store: store, client: refusing) == .done)
+    #expect(store.visible().isEmpty && !store.isSynced(first) && store.owner(of: first) == valid.userID)
+
+    logins.save(valid)
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in (200, "{}") }) == .done)
+    #expect(store.visible().count == 1 && store.isSynced(first))
+}
+
+@Test func switchingAccountsMidwayStopsSending() async throws {
+    let store = try makeStore([run(), run(3600)]), logins = MemoryLogins(valid)
+    let other = Login(userID: UUID(), tokens: Tokens(accessToken: "b", accessTokenExpiresAt: .distantFuture, refreshToken: "r2"))
+    let client = Stub.client(logins: logins) { request in
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a")
+        logins.save(other)
+        return (200, "{}")
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .loginRequired)
+    #expect(store.all().filter { store.isSynced($0.header.id) }.count == 1 && logins.load() == other)
+}
+
+@Test func refreshNeverReturnsAnotherAccount() async throws {
+    let store = try makeStore([run()]), other = Login(userID: UUID(), tokens: valid.tokens)
+    let logins = MemoryLogins(valid.with(accessToken: "a", expiresAt: .distantPast))
+    let client = Stub.client(logins: logins) { request in
+        #expect(request.url!.path.hasSuffix("auth/refresh"))
+        logins.save(other) // 交換の途中で切り替わった
+        return (200, #"{"access_token":"n","access_token_expires_at":"2099-01-01T00:00:00Z","refresh_token":"n"}"#)
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .loginRequired)
+    #expect(logins.load() == other && !store.isSynced(store.all()[0].header.id))
+}
+
+// MARK: Google ログイン
+
+private func query(_ url: URL) -> [String: String] {
+    Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value!) })
+}
+
+private func hash(_ text: String) -> Data { Data(SHA256.hash(data: Data(text.utf8))) }
+
+@Test func googleLoginExchangesTheCode() async throws {
+    let google = try #require(GoogleLogin(clientID: "123-abc.apps.googleusercontent.com"))
+    let sent = query(google.authorizationURL), redirect = "com.googleusercontent.apps.123-abc:/oauth2redirect"
+    #expect(sent["redirect_uri"] == redirect && sent["scope"] == "openid" && sent["code_challenge_method"] == "S256")
+    let session = Stub.session { request in
+        let body = request.httpBodyStream.map { stream -> Data in
+            stream.open(); defer { stream.close() }
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&buffer, maxLength: 4096), n > 0 { data.append(contentsOf: buffer[..<n]) }
+            return data
+        } ?? request.httpBody!
+        let raw = String(decoding: body, as: UTF8.self), form = query(URL(string: "x:?\(raw)")!)
+        #expect(request.url?.absoluteString == "https://oauth2.googleapis.com/token")
+        #expect(raw.contains("4%2Fx%2By") || raw.contains("4/x%2By"))
+        #expect(form["code"] == "4/x+y" && form["redirect_uri"] == redirect && form["client_secret"] == nil)
+        let challenge = hash(form["code_verifier"]!).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        #expect(form["code_verifier"]!.count == 43 && challenge == sent["code_challenge"])
+        return (200, #"{"id_token":"token","access_token":"unused"}"#)
+    }
+    let credential = try await google.credential(from: URL(string: "\(redirect)?state=\(sent["state"]!)&code=4/x%2By")!, session: session)
+    #expect(credential.idToken == "token" && credential.nonce.count >= 16)
+    #expect(hash(credential.nonce).map { String(format: "%02x", $0) }.joined() == sent["nonce"]) // サーバーが確かめる関係
+}
+
+@Test func googleLoginRejectsBadResponses() async throws {
+    #expect(GoogleLogin(clientID: "") == nil && GoogleLogin(clientID: "abc.example.com") == nil)
+    let google = try #require(GoogleLogin(clientID: "123.apps.googleusercontent.com"))
+    let state = query(google.authorizationURL)["state"]!, base = "com.googleusercontent.apps.123:/oauth2redirect"
+    let unused = Stub.session { _ in Issue.record("通信してはいけない"); return nil }
+    for (url, failure) in [("\(base)?state=other&code=c", GoogleLogin.Failure.invalidResponse), ("\(base)?code=c", .invalidResponse),
+                           ("other:/oauth2redirect?state=\(state)&code=c", .invalidResponse), ("\(base)?state=\(state)", .invalidResponse),
+                           ("\(base)?state=\(state)&error=access_denied", .denied)] {
+        await #expect(throws: failure) { try await google.credential(from: URL(string: url)!, session: unused) }
+    }
+    let ok = URL(string: "\(base)?state=\(state)&code=c")!
+    for (reply, failure) in [(nil, GoogleLogin.Failure.temporary), ((503, "{}"), .temporary), ((400, #"{"error":"invalid_grant"}"#), .invalidResponse), ((200, "{}"), .invalidResponse)] as [((Int, String)?, GoogleLogin.Failure)] {
+        await #expect(throws: failure) { try await google.credential(from: ok, session: Stub.session { _ in reply }) }
+    }
 }
 
 // MARK: 本物のサーバー（server/cmd/devapi）
@@ -129,34 +236,34 @@ private let server = ProcessInfo.processInfo.environment["RUNOVA_API_URL"].flatM
 
 @Suite(.enabled(if: server != nil, "RUNOVA_API_URLがないため省略"))
 struct ServerTests {
-    private func login() async throws -> (APIClient, MemoryTokens) {
-        let tokens = MemoryTokens(), client = APIClient(baseURL: server!, tokens: tokens)
+    private func login() async throws -> (APIClient, MemoryLogins) {
+        let logins = MemoryLogins(), client = APIClient(baseURL: server!, logins: logins)
         _ = try await client.login(provider: "google", idToken: "dev:\(UUID())", nonce: UUID().uuidString)
-        return (client, tokens)
+        return (client, logins)
     }
 
-    private func get(_ path: String, _ tokens: MemoryTokens) async throws -> [String: Any] {
+    private func get(_ path: String, _ logins: MemoryLogins) async throws -> [String: Any] {
         var request = URLRequest(url: server!.appending(path: path))
-        request.setValue("Bearer \(tokens.load()!.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(logins.load()!.tokens.accessToken)", forHTTPHeaderField: "Authorization")
         return try #require(try JSONSerialization.jsonObject(with: await URLSession.shared.data(for: request).0) as? [String: Any])
     }
 
     @Test func runsArriveExactlyOnce() async throws {
         let store = try makeStore([run(), run(86_400, device: .iphone, meters: 300, zone: "GMT")])
-        let (client, tokens) = try await login()
+        let (client, logins) = try await login()
         #expect(try await client.me().displayName == "ランナー")
         #expect(await syncPendingRuns(store: store, client: client) == .done)
-        for run in store.all() { for _ in 0..<2 { try await client.upload(run) } } // 計 3 回
-        let items = try #require(try await get("runs", tokens)["items"] as? [[String: Any]])
+        for run in store.all() { for _ in 0..<2 { try await client.upload(run, as: client.userID!) } } // 計 3 回
+        let items = try #require(try await get("runs", logins)["items"] as? [[String: Any]])
         #expect(items.count == 2)
 
         // サーバーに残った値が端末の計算と同じこと
         let local = store.all()[1], id = local.header.id.uuidString.lowercased()
-        let detail = try await get("runs/\(id)", tokens)
+        let detail = try await get("runs/\(id)", logins)
         #expect(abs((detail["distance_m"] as! Double) - local.distanceM) < 0.01 && detail["moving_ms"] as? Int == local.movingMs)
         #expect((detail["score"] as? [String: Any])?["total"] as? Int == local.score?.total)
         #expect((detail["splits"] as? [Any])?.count == local.splits.count)
-        let series = try await get("runs/\(id)/series", tokens)
+        let series = try await get("runs/\(id)/series", logins)
         let gps = try #require(series["gps"] as? [[String: Any]])
         #expect(gps.map { ($0["elapsed_ms"] as! [Int]) } == local.segments.map { $0.map(\.ms) })
         #expect(gps.map { ($0["lat"] as! [Double]) } == local.segments.map { $0.map(\.lat) })
@@ -165,31 +272,31 @@ struct ServerTests {
 
     @Test func expiredTokenIsRefreshedOnce() async throws {
         let store = try makeStore((0..<8).map { run(Double($0) * 3600, meters: 200) })
-        let (client, tokens) = try await login()
-        let old = tokens.load()!
-        tokens.save(Tokens(accessToken: old.accessToken, accessTokenExpiresAt: .distantPast, refreshToken: old.refreshToken))
+        let (client, logins) = try await login()
+        let old = logins.load()!
+        logins.save(old.with(accessToken: old.tokens.accessToken, expiresAt: .distantPast))
         await withTaskGroup(of: Void.self) { group in
-            for run in store.all() { group.addTask { do { try await client.upload(run) } catch { Issue.record(error) } } }
+            for run in store.all() { group.addTask { do { try await client.upload(run, as: client.userID!) } catch { Issue.record(error) } } }
         }
-        #expect(tokens.load()?.refreshToken != old.refreshToken)
+        #expect(logins.load()?.tokens.refreshToken != old.tokens.refreshToken)
         // 端末の時計では有効でも、サーバーに断られたら交換する
-        let current = tokens.load()!
-        tokens.save(Tokens(accessToken: "broken", accessTokenExpiresAt: .distantFuture, refreshToken: current.refreshToken))
+        let current = logins.load()!
+        logins.save(current.with(accessToken: "broken", expiresAt: .distantFuture))
         #expect(await syncPendingRuns(store: store, client: client) == .done)
     }
 
     @Test func logoutEndsTheSession() async throws {
-        let (client, tokens) = try await login(), old = tokens.load()
+        let (client, logins) = try await login(), old = logins.load()
         try await client.logout()
-        #expect(tokens.load() == nil && !client.isLoggedIn)
-        tokens.save(old)
+        #expect(logins.load() == nil && client.userID == nil)
+        logins.save(old)
         await #expect(throws: APIError.loginRequired) { try await client.me() }
-        #expect(tokens.load() == nil)
+        #expect(logins.load() == nil)
     }
 
     @Test func offlineRunIsSentLater() async throws {
-        let store = try makeStore([run()]), (client, tokens) = try await login()
-        let offline = APIClient(baseURL: URL(string: "http://127.0.0.1:1/v1")!, tokens: tokens)
+        let store = try makeStore([run()]), (client, logins) = try await login()
+        let offline = APIClient(baseURL: URL(string: "http://127.0.0.1:1/v1")!, logins: logins)
         #expect(await syncPendingRuns(store: store, client: offline) == .retryLater)
         #expect(await syncPendingRuns(store: store, client: client) == .done)
         #expect(store.isSynced(store.all()[0].header.id))

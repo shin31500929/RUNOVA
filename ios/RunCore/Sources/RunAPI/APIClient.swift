@@ -12,10 +12,16 @@ public struct Me: Decodable, Sendable {
     public let displayName: String
 }
 
-/// トークンの保存先。アプリでは Keychain を使う。
-public protocol TokenStore: Sendable {
-    func load() -> Tokens?
-    func save(_ tokens: Tokens?) throws
+/// ログイン中のアカウントとそのトークン
+public struct Login: Codable, Sendable, Equatable {
+    public let userID: UUID
+    public let tokens: Tokens
+}
+
+/// ログイン情報の保存先。アプリでは Keychain を使う。
+public protocol LoginStore: Sendable {
+    func load() -> Login?
+    func save(_ login: Login?) throws
 }
 
 public enum APIError: Error, Equatable {
@@ -29,23 +35,23 @@ public enum APIError: Error, Equatable {
 
 public actor APIClient {
     private let baseURL: URL
-    private let store: any TokenStore
+    private let store: any LoginStore
     private let session: URLSession
-    private var refreshing: Task<Tokens, any Error>?
+    private var refreshing: Task<Login, any Error>?
 
-    public init(baseURL: URL, tokens: any TokenStore, session: URLSession = .shared) {
+    public init(baseURL: URL, logins: any LoginStore, session: URLSession = .shared) {
         self.baseURL = baseURL
-        self.store = tokens
+        self.store = logins
         self.session = session
     }
 
-    public nonisolated var isLoggedIn: Bool { store.load() != nil }
+    public nonisolated var userID: UUID? { store.load()?.userID }
 
     public func login(provider: String, idToken: String, nonce: String) async throws -> Me {
         struct Body: Encodable { let provider, idToken, nonce: String }
         struct Response: Decodable { let tokens: Tokens; let me: Me }
         let response: Response = try decode(await send("POST", "auth/sessions", body: Body(provider: provider, idToken: idToken, nonce: nonce)))
-        try store.save(response.tokens)
+        try store.save(Login(userID: response.me.id, tokens: response.tokens))
         return response.me
     }
 
@@ -58,9 +64,10 @@ public actor APIClient {
     public func me() async throws -> Me { try decode(await authorized("GET", "me")) }
 
     /// 同じ走行を何度送っても、サーバー上は 1 件のままになる。
-    public func upload(_ run: RunState) async throws {
+    /// 送る直前にアカウントが切り替わっていたら、送らずに loginRequired を返す。
+    public func upload(_ run: RunState, as userID: UUID) async throws {
         do {
-            _ = try await authorized("PUT", "runs/\(run.header.id.uuidString.lowercased())", body: RunUpload(run, includesHeartRate: false))
+            _ = try await authorized("PUT", "runs/\(run.header.id.uuidString.lowercased())", body: RunUpload(run, includesHeartRate: false), as: userID)
         } catch APIError.rejected(code: "stale_revision"), APIError.rejected(code: "run_deleted") {
             // より新しい版があるか、削除済み。どちらも送る必要がない
         }
@@ -68,33 +75,40 @@ public actor APIClient {
 
     // MARK: 通信
 
-    private func authorized(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil) async throws -> Data {
-        guard var tokens = store.load() else { throw APIError.loginRequired }
-        if tokens.accessTokenExpiresAt < Date().addingTimeInterval(30) { tokens = try await refresh(tokens) }
+    private func authorized(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil, as userID: UUID? = nil) async throws -> Data {
+        guard var login = store.load(), userID == nil || login.userID == userID else { throw APIError.loginRequired }
+        if login.tokens.accessTokenExpiresAt < Date().addingTimeInterval(30) { login = try await refresh(login) }
         do {
-            return try await send(method, path, body: body, token: tokens.accessToken)
+            return try await send(method, path, body: body, token: login.tokens.accessToken)
         } catch APIError.rejected(code: "invalid_token") {
             // 端末の時計がずれていると、期限切れに気づけない
             do {
-                return try await send(method, path, body: body, token: refresh(tokens).accessToken)
+                return try await send(method, path, body: body, token: refresh(login).tokens.accessToken)
             } catch APIError.rejected(code: "invalid_token") {
                 throw APIError.temporary // 交換した直後に断られるのは、記録ではなくサーバー側の問題
             }
         } catch APIError.loginRequired {
-            try clear(ifStill: tokens)
+            try clear(ifStill: login)
             throw APIError.loginRequired
         }
     }
 
     /// 同時に何度呼ばれても交換は 1 回にまとめる。古いトークンの再利用は、サーバーが盗用とみなすため。
-    private func refresh(_ old: Tokens) async throws -> Tokens {
-        if let refreshing { return try await refreshing.value }
-        if let current = store.load(), current != old { return current }
+    /// 返すのは必ず old と同じアカウントのもの。
+    private func refresh(_ old: Login) async throws -> Login {
+        if let refreshing {
+            let login = try await refreshing.value
+            guard login.userID == old.userID else { throw APIError.loginRequired }
+            return login
+        }
+        guard let current = store.load(), current.userID == old.userID else { throw APIError.loginRequired }
+        if current != old { return current }
         let task = Task {
             struct Body: Encodable { let refreshToken: String }
-            let new: Tokens = try decode(await send("POST", "auth/refresh", body: Body(refreshToken: old.refreshToken)))
+            let tokens: Tokens = try decode(await send("POST", "auth/refresh", body: Body(refreshToken: old.tokens.refreshToken)))
             // 交換中にログアウトしていたら、書き戻さない
             guard store.load() == old else { throw APIError.loginRequired }
+            let new = Login(userID: old.userID, tokens: tokens)
             try store.save(new)
             return new
         }
@@ -108,8 +122,8 @@ public actor APIClient {
         }
     }
 
-    private func clear(ifStill tokens: Tokens) throws {
-        if store.load() == tokens { try store.save(nil) }
+    private func clear(ifStill login: Login) throws {
+        if store.load() == login { try store.save(nil) }
     }
 
     private func send(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil, token: String? = nil) async throws -> Data {

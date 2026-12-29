@@ -11,13 +11,14 @@ public enum SyncOutcome: Sendable, Equatable {
 /// 記録そのものに原因があり、送り直しても変わらないエラー
 private let permanentCodes: Set = ["invalid_request", "payload_too_large", "run_id_unavailable"]
 
-/// 端末に残っている未送信の記録を、古い順にすべて送る。
+/// ログイン中のアカウントの未送信の記録を、古い順にすべて送る。
 public func syncPendingRuns(store: RunStore, client: APIClient) async -> SyncOutcome {
-    guard client.isLoggedIn else { return .loginRequired }
+    guard let userID = client.userID else { return .loginRequired }
+    do { try store.claimRuns(for: userID) } catch { return .retryLater }
     var remains = false, failuresInRow = 0
-    for run in store.all().reversed() where run.isFinished && !store.isSynced(run.header.id) && !store.isRejected(run.header.id) {
+    for run in store.all().reversed() where run.isFinished && store.owner(of: run.header.id) == userID && !store.isSynced(run.header.id) && !store.isRejected(run.header.id) {
         do {
-            try await client.upload(run)
+            try await client.upload(run, as: userID)
             try store.markSynced(run.header.id)
             failuresInRow = 0
         } catch APIError.loginRequired {

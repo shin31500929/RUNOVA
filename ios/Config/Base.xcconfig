@@ -1,4 +1,6 @@
 // 実機で動かすときは、Local.xcconfig（Git には入らない）に DEVELOPMENT_TEAM = <チームID> を書く
+// Google ログインを試すときは、同じファイルに GOOGLE_CLIENT_ID = <iOS用のクライアントID> も書く
+GOOGLE_CLIENT_ID =
 #include? "Local.xcconfig"
 
 APP_BUNDLE_ID = com.shin31500929.runova

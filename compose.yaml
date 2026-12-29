@@ -2,7 +2,7 @@
 name: runova
 services:
   db:
-    image: public.ecr.aws/supabase/postgres:17.6.1.139 # PostGIS入り。arm64とamd64に対応
+    image: ghcr.io/supabase/postgres:17.6.1.139 # PostGIS入り。arm64とamd64に対応
     environment:
       POSTGRES_PASSWORD: runova-local
     ports:

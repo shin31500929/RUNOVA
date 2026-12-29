@@ -21,7 +21,7 @@ final class RunLibrary: NSObject {
         }
     }
 
-    func reload() { runs = store.all().filter(\.isFinished) }
+    func reload() { runs = store.visible() }
     func file(for run: RunState) -> URL { store.url(for: run.header.id) }
 
     private func received(failed: Bool) {
