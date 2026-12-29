@@ -161,6 +161,70 @@ private func temporaryStore() throws -> RunStore {
     #expect(size < 2_000_000)
 }
 
+// MARK: 一覧
+
+@Test func summariesAreReusedUntilTheRunChanges() throws {
+    let store = try temporaryStore(), id = try savedRun(in: store), other = try savedRun(in: store)
+    let file = store.url(for: id), cache = file.deletingLastPathComponent().appending(path: "summaries.json")
+    func summary() -> RunSummary? { store.visible().first { $0.header.id == id } }
+    let expected = RunSummary(try #require(store.load(id)))
+    #expect(expected.score != nil && expected.hasHeartRate && !expected.isRouteDeleted)
+    #expect(summary() == expected && summary() == expected && store.visible().count == 2)
+
+    // 大きさも更新日時も同じなら、中身を読まない
+    let original = try Data(contentsOf: file), modifiedAt = start // 書き戻しても端数がずれない日時
+    func write(_ data: Data, at date: Date) throws {
+        try data.write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+    }
+    try write(original, at: modifiedAt)
+    #expect(summary() == expected)
+    try write(Data(count: original.count), at: modifiedAt)
+    #expect(summary() == expected)
+    // 更新日時が変われば読み直す
+    try write(Data(count: original.count), at: modifiedAt.addingTimeInterval(1))
+    #expect(summary() == nil)
+    try write(original, at: modifiedAt.addingTimeInterval(2))
+    #expect(summary() == expected)
+
+    // 控えが壊れていても、古い版でも、作り直す
+    try Data("壊れた控え".utf8).write(to: cache)
+    #expect(summary() == expected)
+    let text = try String(contentsOf: cache, encoding: .utf8)
+    let outdated = text.replacing("\"version\":\(SummaryCache.currentVersion)", with: "\"version\":0").replacing("\"hasHeartRate\":true", with: "\"hasHeartRate\":false")
+    #expect(outdated != text)
+    try Data(outdated.utf8).write(to: cache)
+    #expect(summary() == expected)
+
+    try store.deleteRoute(id)
+    #expect(summary()?.isRouteDeleted == true && summary()?.distanceM == expected.distanceM && summary()?.score == expected.score)
+    // 消した記録は、控えにも残さない
+    try store.delete(id)
+    #expect(store.visible().map(\.header.id) == [other])
+    #expect(try !String(contentsOf: cache, encoding: .utf8).contains(id.uuidString))
+}
+
+@Test func unfinishedAndUnsyncedRunsAreFound() throws {
+    let store = try temporaryStore(), finished = try savedRun(in: store), sent = try savedRun(in: store)
+    try store.markSynced(sent)
+    #expect(store.unfinished() == nil && store.unsynced() == [finished])
+
+    let header = header(), journal = try store.create(header)
+    try journal.append(fix(1, 1))
+    try journal.flush()
+    let file = try FileHandle(forWritingTo: store.url(for: header.id))
+    try file.seekToEnd()
+    try file.write(contentsOf: Data(#"{"end":{"ms":2"#.utf8)) // 終了を書いている途中で落ちた
+    try file.close()
+    #expect(store.unfinished()?.header.id == header.id && store.unsynced() == [finished])
+    #expect(store.visible().count == 2)
+
+    let resumed = try store.reopen(header.id)
+    try resumed.append(.end(ms: 2000))
+    try resumed.flush()
+    #expect(store.unfinished() == nil && Set(store.unsynced()) == [finished, header.id] && store.visible().count == 3)
+}
+
 // MARK: 削除
 
 /// 位置の欠け、停止、心拍数を含む 2km ほどの記録

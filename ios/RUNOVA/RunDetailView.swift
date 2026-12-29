@@ -4,6 +4,23 @@ import RunCore
 import SwiftUI
 
 struct RunDetailView: View {
+    let summary: RunSummary
+    let library: RunLibrary
+    let status: ServerSync.Status?
+    @State private var run: RunState?
+
+    var body: some View {
+        Group {
+            if let run { RunDetail(run: run, library: library, status: status) } else { ProgressView() }
+        }
+        .navigationTitle(summary.header.startedAt.formatted(date: .abbreviated, time: .shortened))
+        .navigationBarTitleDisplayMode(.inline)
+        // GPS ログを消すと控えが変わるので、読み直す
+        .task(id: summary) { if let loaded = await library.load(summary.header.id) { run = loaded } }
+    }
+}
+
+private struct RunDetail: View {
     let run: RunState
     let library: RunLibrary
     let status: ServerSync.Status?
@@ -57,8 +74,6 @@ struct RunDetailView: View {
             deletion
         }
         .monospacedDigit()
-        .navigationTitle(run.header.startedAt.formatted(date: .abbreviated, time: .shortened))
-        .navigationBarTitleDisplayMode(.inline)
         .alert("削除できませんでした", isPresented: $deletionFailed) {} message: { Text("もう一度お試しください") }
         .toolbar { ShareLink(item: library.file(for: run)) }
     }

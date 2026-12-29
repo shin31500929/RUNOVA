@@ -42,7 +42,7 @@ final class RunRecorder: NSObject {
     init(store: RunStore) {
         self.store = store
         authorization = location.authorizationStatus
-        unfinished = store.all().first { !$0.isFinished }
+        unfinished = store.unfinished()
         super.init()
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBest
@@ -201,7 +201,7 @@ final class RunRecorder: NSObject {
         phase = .idle
         Haptic.stop.play()
         if storageFailed {
-            unfinished = store.all().first { !$0.isFinished }
+            unfinished = store.unfinished()
         } else if let id {
             onFinish(id)
         }

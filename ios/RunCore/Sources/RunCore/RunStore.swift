@@ -91,6 +91,17 @@ public struct RunStore: Sendable {
             .sorted { $0.header.startedAt > $1.header.startedAt }
     }
 
+    /// 異常終了で途中になっている記録。走り終えた記録は末尾だけを見て飛ばす
+    public func unfinished() -> RunState? {
+        ids(with: "jsonl").filter { !isDeleted($0) && !Self.endsWithEnd(url(for: $0)) }.compactMap(load)
+            .filter { !$0.isFinished }.max { $0.header.startedAt < $1.header.startedAt }
+    }
+
+    /// 走り終えて、まだ送り先に保存されていない記録
+    public func unsynced() -> [UUID] {
+        ids(with: "jsonl").filter { !isSynced($0) && !isDeleted($0) && load($0)?.isFinished == true }
+    }
+
     /// 別の端末から届いた記録を保存する。同じ走行が何度届いても 1 件のままにする。
     @discardableResult
     public func importFile(_ source: URL) throws -> UUID {
@@ -214,13 +225,35 @@ public struct RunStore: Sendable {
         if let failure { throw failure }
     }
 
-    /// 履歴に出す記録。別のアカウントの記録は、端末には残るが見せない。
-    public func visible() -> [RunState] {
+    /// 履歴に出す記録。新しい順。別のアカウントの記録は、端末には残るが見せない。
+    public func visible() -> [RunSummary] {
         let user = lastUser
-        return all().filter { run in
-            guard run.isFinished else { return false }
-            return !FileManager.default.fileExists(atPath: mark(run.header.id, "owner").path) || owner(of: run.header.id) == user
+        return summaries().filter { run in
+            !FileManager.default.fileExists(atPath: mark(run.header.id, "owner").path) || owner(of: run.header.id) == user
         }
+        .sorted { $0.header.startedAt > $1.header.startedAt }
+    }
+
+    /// 走り終えた記録の控え。変わった記録だけを読み直す
+    private func summaries() -> [RunSummary] {
+        let file = directory.appending(path: "summaries.json"), keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        let old = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(SummaryCache.self, from: $0) }
+        let known = old?.version == SummaryCache.currentVersion ? old!.entries : [:]
+        var new = SummaryCache(), changed = false
+        for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? [] where url.pathExtension == "jsonl" {
+            // 内容より先に調べる。読んでいる間に変わったら、次に読み直す
+            guard let values = try? url.resourceValues(forKeys: keys), let size = values.fileSize, let modifiedAt = values.contentModificationDate else { continue }
+            let name = url.lastPathComponent
+            if let entry = known[name], entry.size == size, entry.modifiedAt == modifiedAt {
+                new.entries[name] = entry
+            } else if let run = autoreleasepool(invoking: { Self.read(url) }), run.isFinished {
+                new.entries[name] = .init(size: size, modifiedAt: modifiedAt, summary: RunSummary(run))
+                changed = true
+            }
+        }
+        // 控えられなくても、次に計算し直すだけで済む。消した記録の控えは残さない
+        if changed || new.entries.count != known.count { try? JSONEncoder().encode(new).write(to: file, options: .atomic) }
+        return new.entries.values.map(\.summary).filter { !isDeleted($0.header.id) }
     }
 
     private static func readID(_ url: URL) -> UUID? {
@@ -229,6 +262,16 @@ public struct RunStore: Sendable {
 
     private static func read(_ url: URL) -> RunState? {
         (try? Data(contentsOf: url)).flatMap(read)
+    }
+
+    /// 最後の行が終了のイベントか
+    private static func endsWithEnd(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url), let size = try? handle.seekToEnd() else { return false }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: size - min(size, 256))
+        guard let line = (try? handle.readToEnd())?.split(separator: UInt8(ascii: "\n")).last,
+              case .end = try? JSONDecoder().decode(Event.self, from: line) else { return false }
+        return true
     }
 
     private static func read(_ data: Data) -> RunState? { RunState(events: events(data)) }

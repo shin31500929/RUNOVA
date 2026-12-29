@@ -52,7 +52,9 @@ struct RunListView: View {
                 }
             }
             .overlay {
-                if library.runs.isEmpty, recorder.unfinished == nil {
+                if !library.isLoaded {
+                    ProgressView()
+                } else if library.runs.isEmpty, recorder.unfinished == nil {
                     ContentUnavailableView("まだ記録がありません", systemImage: "figure.run",
                                            description: Text("Watchで走った記録も、ここに届きます"))
                 }
@@ -61,7 +63,7 @@ struct RunListView: View {
             .toolbar { if let sync { AccountMenu(sync: sync, showsProfile: $showsProfile, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
-                    RunDetailView(run: run, library: library, status: sync?.status(of: run))
+                    RunDetailView(summary: run, library: library, status: sync?.status(of: run))
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -83,7 +85,7 @@ struct RunListView: View {
     /// 心拍数のある記録が端末にあり、まだ選んでいない（または説明が変わった）ときだけ知らせる
     private var asksForConsent: Bool {
         guard let sync, sync.isLoggedIn, !sync.declinedHeartRateConsent, let consent = sync.heartRateConsent, consent?.isCurrent != true else { return false }
-        return library.runs.contains { !$0.heartRates.isEmpty }
+        return library.runs.contains(where: \.hasHeartRate)
     }
 }
 
@@ -137,7 +139,7 @@ extension ServerSync.Status {
 }
 
 private struct RunRow: View {
-    let run: RunState
+    let run: RunSummary
     let status: ServerSync.Status?
 
     var body: some View {
@@ -153,7 +155,7 @@ private struct RunRow: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if let score = run.score { Text("\(score.total)点").font(.title2.bold()).foregroundStyle(.tint) }
+            if let score = run.score { Text("\(score)点").font(.title2.bold()).foregroundStyle(.tint) }
         }
     }
 }

@@ -44,7 +44,7 @@ public enum Stats {
 
     /// 古い順。記録のない期間も 0 件で入れ、最後は now を含む期間にする。
     /// 最初の記録が新しくても、minimumCount 個の期間を返す。
-    public static func buckets(of runs: [RunState], by unit: StatsUnit, minimumCount: Int = 1,
+    public static func buckets(of runs: [RunSummary], by unit: StatsUnit, minimumCount: Int = 1,
                                now: Date = Date(), zone: TimeZone = .current) -> [StatsBucket] {
         func start(_ day: Date) -> Date { calendar.dateInterval(of: unit.component, for: day)!.start }
         func next(_ start: Date, _ count: Int = 1) -> Date { calendar.date(byAdding: unit.component, value: count, to: start)! }
