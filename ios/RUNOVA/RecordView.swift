@@ -9,9 +9,7 @@ struct RecordView: View {
 
     init(recorder: RunRecorder, defaultPaceS: Int?) {
         self.recorder = recorder
-        var goal = GoalPicker.lastGoal()
-        if let defaultPaceS { goal.paceS = defaultPaceS }
-        _goal = State(initialValue: goal)
+        _goal = State(initialValue: GoalPicker.initialGoal(defaultPaceS: defaultPaceS))
     }
 
     var body: some View {

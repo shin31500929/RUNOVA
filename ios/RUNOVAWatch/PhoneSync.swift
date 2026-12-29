@@ -1,14 +1,17 @@
 import Foundation
+import Observation
 import RunCore
 import WatchConnectivity
 
 /// 保存した走行を iPhone へ送る。iPhone が近くになければ、つながったときに OS が送る。
 /// ただし、iPhone にアプリがないと判断されると OS は転送を取り消す。そのため、iPhone から「保存した」と
 /// 返事が来るまでは送信済みにせず、接続の状態が変わったときと画面を開いたときに送り直す。
-@MainActor
+@MainActor @Observable
 final class PhoneSync: NSObject {
     static let idKey = "runID"
-    private let store: RunStore
+    /// iPhone で設定した目標ペース。iPhone が近くになくても使えるよう、端末に控える
+    private(set) var defaultPaceS = UserDefaults.standard.object(forKey: "defaultPaceS") as? Int
+    @ObservationIgnored private let store: RunStore
 
     init(store: RunStore) {
         self.store = store
@@ -28,6 +31,12 @@ final class PhoneSync: NSObject {
         }
     }
 
+    private func apply(_ context: WatchContext) {
+        guard context.defaultPaceS != defaultPaceS else { return }
+        defaultPaceS = context.defaultPaceS
+        UserDefaults.standard.set(defaultPaceS, forKey: "defaultPaceS")
+    }
+
     private func confirmed(_ id: UUID) {
         try? store.markSynced(id)
     }
@@ -35,7 +44,16 @@ final class PhoneSync: NSObject {
 
 extension PhoneSync: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
-        Task { @MainActor in sendPending() }
+        let context = WatchContext(session.receivedApplicationContext) // アプリを閉じている間に届いた分
+        Task { @MainActor in
+            if let context { apply(context) }
+            sendPending()
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        guard let context = WatchContext(applicationContext) else { return }
+        Task { @MainActor in apply(context) }
     }
 
     nonisolated func sessionCompanionAppInstalledDidChange(_ session: WCSession) {

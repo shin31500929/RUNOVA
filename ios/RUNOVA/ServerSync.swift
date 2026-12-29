@@ -18,7 +18,8 @@ final class ServerSync {
     private(set) var heartRateConsent: HeartRateConsent??
     private(set) var declinedHeartRateConsent = false
     /// 走るときの目標ペースの初期値。圏外でも使えるよう、端末にも控える
-    private(set) var defaultTargetPaceS: Int?
+    private(set) var defaultTargetPaceS: Int? { didSet { if defaultTargetPaceS != oldValue { onDefaultPaceChange(defaultTargetPaceS) } } }
+    @ObservationIgnored var onDefaultPaceChange: (Int?) -> Void = { _ in }
     /// 履歴に出す記録が変わったときに呼ぶ
     @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private let store: RunStore

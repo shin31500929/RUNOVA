@@ -52,7 +52,7 @@ struct ProfileView: View {
             Toggle("デフォルトの目標ペース", isOn: $usesPace)
             if usesPace { PacePicker(title: "ペース", paceS: $paceS) }
         } footer: {
-            Text(usesPace ? "このiPhoneで走るとき、目標ペースはこの値から始まります。" : "このiPhoneで走るとき、目標ペースは前回の値から始まります。")
+            Text(usesPace ? "走るとき、目標ペースはこの値から始まります。Watchにも反映されます。" : "走るとき、目標ペースは前回の値から始まります。")
         }
     }
 

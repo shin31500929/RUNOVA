@@ -241,3 +241,12 @@ private func savedRun(in store: RunStore) throws -> UUID {
         #expect(store.pendingDeletions(for: user).isEmpty && store.isDeleted(gone))
     }
 }
+
+@Test func watchContextSurvivesTheTransfer() throws {
+    for pace in [340, nil] {
+        let sent = WatchContext(defaultPaceS: pace).dictionary
+        #expect(PropertyListSerialization.propertyList(sent, isValidFor: .binary)) // applicationContext で送れる型だけ
+        #expect(WatchContext(sent) == WatchContext(defaultPaceS: pace))
+    }
+    #expect(WatchContext([:]) == nil)
+}
