@@ -20,9 +20,7 @@ struct GoalPicker: View {
                 ForEach(Array(stride(from: 5, through: 300, by: 5)), id: \.self) { Text("\($0)分").tag($0 * 60) }
             }
         }
-        Picker("目標ペース", selection: $goal.paceS) {
-            ForEach(Array(stride(from: 150, through: 720, by: 5)), id: \.self) { Text("\(Format.pace(Double($0))) /km").tag($0) }
-        }
+        PacePicker(title: "目標ペース", paceS: $goal.paceS)
     }
 
     private var isDistance: Binding<Bool> {
@@ -43,6 +41,20 @@ struct GoalPicker: View {
     static func remember(_ goal: Goal) {
         UserDefaults.standard.set(try? JSONEncoder().encode(goal), forKey: key)
     }
+}
+
+struct PacePicker: View {
+    let title: String
+    @Binding var paceS: Int
+
+    var body: some View {
+        Picker(title, selection: $paceS) {
+            ForEach(options, id: \.self) { Text("\(Format.pace(Double($0))) /km").tag($0) }
+        }
+    }
+
+    /// サーバーは 1 秒刻みで広い範囲を受け付けるため、選択肢にない値が設定されていれば加える
+    private var options: [Int] { Set(stride(from: 150, through: 720, by: 5)).union([paceS]).sorted() }
 }
 
 /// 走行中の警告。複数あるときは、記録を失うおそれが大きいものを優先する。

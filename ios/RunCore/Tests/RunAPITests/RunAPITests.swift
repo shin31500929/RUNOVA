@@ -59,6 +59,18 @@ private func makeStore(_ runs: [[Event]]) throws -> RunStore {
     #expect(["score", "gps", "cadence", "heart_rate"].allSatisfy { json[$0] is NSNull })
 }
 
+@Test func profileChangeSendsOnlyWhatChanged() throws {
+    let old = Profile(displayName: "花子", defaultTargetPaceS: 360)
+    func body(_ name: String, _ pace: Int?) throws -> NSDictionary {
+        let change = ProfileChange(old: old, new: Profile(displayName: name, defaultTargetPaceS: pace))
+        return try #require(try JSONSerialization.jsonObject(with: APIClient.encoder.encode(change)) as? NSDictionary)
+    }
+    #expect(try body("太郎", 360) == ["display_name": "太郎"])
+    #expect(try body("花子", 330) == ["default_target_pace_s": 330])
+    #expect(try body("花子", nil) == ["default_target_pace_s": NSNull()])
+    #expect(Profile.isValid(displayName: " a ") && !Profile.isValid(displayName: " \n") && !Profile.isValid(displayName: String(repeating: "あ", count: 51)))
+}
+
 // MARK: 失敗したときの扱い
 
 private final class Stub: URLProtocol, @unchecked Sendable {
@@ -461,6 +473,30 @@ struct ServerTests {
         #expect(new != user)
         #expect(await syncPendingRuns(store: store, client: client) == .done)
         #expect((try await get("runs", logins)["items"] as? [Any])?.count == 2 && store.visible().count == 2)
+    }
+
+    @Test func profileIsSavedOnTheServer() async throws {
+        let logins = MemoryLogins(), client = APIClient(baseURL: server!, logins: logins)
+        let me = try await client.login(provider: "google", idToken: "dev:\(UUID())", nonce: UUID().uuidString)
+        #expect(await client.profile(of: me.id) == nil && me.profile.defaultTargetPaceS == nil)
+        let named = Profile(displayName: "花子👟", defaultTargetPaceS: 330)
+        try await client.updateProfile(from: me.profile, to: named, as: me.id)
+        #expect(await client.profile(of: me.id) == named)
+        #expect(await client.profile(of: UUID()) == nil)
+
+        // 別の端末が古い値から名前だけを変えても、ペースは戻らない
+        try await client.updateProfile(from: me.profile, to: Profile(displayName: "太郎", defaultTargetPaceS: nil), as: me.id)
+        #expect(try await client.me().profile == Profile(displayName: "太郎", defaultTargetPaceS: 330))
+        try await client.updateProfile(from: Profile(displayName: "太郎", defaultTargetPaceS: 330), to: Profile(displayName: "太郎", defaultTargetPaceS: nil), as: me.id)
+        #expect(try await client.me().profile.defaultTargetPaceS == nil)
+
+        // アプリの上限ちょうどの名前を、サーバーも受け付ける。1 文字でも超えたらどちらも断る
+        let long = String(repeating: "👟", count: 50)
+        try await client.updateProfile(from: me.profile, to: Profile(displayName: long, defaultTargetPaceS: nil), as: me.id)
+        #expect(Profile.isValid(displayName: long) && !Profile.isValid(displayName: long + "a"))
+        await #expect(throws: APIError.rejected(code: "invalid_request")) {
+            try await client.updateProfile(from: me.profile, to: Profile(displayName: long + "a", defaultTargetPaceS: nil), as: me.id)
+        }
     }
 
     @Test func lostResponseStillDeliversHeartRate() async throws {

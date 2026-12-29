@@ -10,7 +10,10 @@ public struct Tokens: Codable, Sendable, Equatable {
 public struct Me: Decodable, Sendable {
     public let id: UUID
     public let displayName: String
+    public let defaultTargetPaceS: Int?
     public let heartRateConsent: HeartRateConsent?
+
+    public var profile: Profile { Profile(displayName: displayName, defaultTargetPaceS: defaultTargetPaceS) }
 }
 
 /// 心拍数をサーバーに保存することへの同意
@@ -54,6 +57,9 @@ public actor APIClient {
     private var knownConsent: (userID: UUID, consent: HeartRateConsent?)?
     /// 同意を変えるたびに増やし、変える前に取得した古い状態で上書きしないようにする
     private var consentChanges = 0
+    /// 最後に確かめたプロフィール。古い状態での上書きは、同意と同じ方法で防ぐ
+    private var knownProfile: (userID: UUID, profile: Profile)?
+    private var profileChanges = 0
 
     public init(baseURL: URL, logins: any LoginStore, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -78,9 +84,10 @@ public actor APIClient {
     }
 
     public func me(as userID: UUID? = nil) async throws -> Me {
-        let changes = consentChanges
+        let changes = consentChanges, profileChanges = profileChanges
         let me: Me = try decode(await authorized("GET", "me", as: userID))
         if changes == consentChanges { knownConsent = (me.id, me.heartRateConsent) }
+        if profileChanges == self.profileChanges { knownProfile = (me.id, me.profile) }
         return me
     }
 
@@ -90,6 +97,21 @@ public actor APIClient {
         struct Body: Encodable { let confirm = true }
         _ = try await authorized("POST", "me/deletion", body: Body(), as: userID)
         if store.load()?.userID == userID { try? store.save(nil) } // 残っても、次の通信で無効とわかり消える
+    }
+
+    // MARK: プロフィール
+
+    /// まだ確かめていなければ nil
+    public func profile(of userID: UUID) -> Profile? { knownProfile.flatMap { $0.userID == userID ? $0.profile : nil } }
+
+    public func updateProfile(from old: Profile, to new: Profile, as userID: UUID) async throws {
+        guard new != old else { return }
+        profileChanges += 1
+        let changes = profileChanges
+        let me: Me = try decode(await authorized("PATCH", "me", body: ProfileChange(old: old, new: new), as: userID))
+        guard changes == profileChanges else { return }
+        profileChanges += 1
+        knownProfile = (userID, me.profile)
     }
 
     // MARK: 心拍数の同意

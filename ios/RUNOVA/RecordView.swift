@@ -4,8 +4,15 @@ import SwiftUI
 struct RecordView: View {
     let recorder: RunRecorder
     @Environment(\.dismiss) private var dismiss
-    @State private var goal = GoalPicker.lastGoal()
+    @State private var goal: Goal
     @State private var confirmsFinish = false
+
+    init(recorder: RunRecorder, defaultPaceS: Int?) {
+        self.recorder = recorder
+        var goal = GoalPicker.lastGoal()
+        if let defaultPaceS { goal.paceS = defaultPaceS }
+        _goal = State(initialValue: goal)
+    }
 
     var body: some View {
         NavigationStack {
