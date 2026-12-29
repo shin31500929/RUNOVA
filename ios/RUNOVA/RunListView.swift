@@ -24,8 +24,21 @@ struct RunListView: View {
                 if library.importFailed {
                     Label("Watchから届いた記録を読み込めませんでした", systemImage: "exclamationmark.triangle")
                 }
-                ForEach(library.runs, id: \.header.id) { run in
-                    NavigationLink(value: run.header.id) { RunRow(run: run, status: sync?.status(of: run)) }
+                if let week = Stats.buckets(of: library.runs, by: .week).last, !library.runs.isEmpty {
+                    Section {
+                        NavigationLink { StatsView(runs: library.runs) } label: {
+                            LabeledContent {
+                                Text("今週 \(Format.km(week.distanceM)) km").monospacedDigit()
+                            } label: {
+                                Label("集計", systemImage: "chart.bar")
+                            }
+                        }
+                    }
+                }
+                Section {
+                    ForEach(library.runs, id: \.header.id) { run in
+                        NavigationLink(value: run.header.id) { RunRow(run: run, status: sync?.status(of: run)) }
+                    }
                 }
             }
             .overlay {

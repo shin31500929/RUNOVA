@@ -243,7 +243,7 @@ struct ServerTests {
     }
 
     private func get(_ path: String, _ logins: MemoryLogins) async throws -> [String: Any] {
-        var request = URLRequest(url: server!.appending(path: path))
+        var request = URLRequest(url: URL(string: "\(server!)/\(path)")!)
         request.setValue("Bearer \(logins.load()!.tokens.accessToken)", forHTTPHeaderField: "Authorization")
         return try #require(try JSONSerialization.jsonObject(with: await URLSession.shared.data(for: request).0) as? [String: Any])
     }
@@ -268,6 +268,27 @@ struct ServerTests {
         #expect(gps.map { ($0["elapsed_ms"] as! [Int]) } == local.segments.map { $0.map(\.ms) })
         #expect(gps.map { ($0["lat"] as! [Double]) } == local.segments.map { $0.map(\.lat) })
         #expect(series["heart_rate"] is NSNull)
+    }
+
+    @Test func statsMatchTheServer() async throws {
+        // 9/20（日）23:30 と 9/21（月）0:30 の東京、年をまたぐ週、同じ瞬間でも日付が違う土地
+        let store = try makeStore([run(-85_393, meters: 1200), run(-81_793, meters: 700), run(8_720_000, meters: 900),
+                                   run(-81_793, meters: 400, zone: "America/New_York")])
+        let (client, logins) = try await login()
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        for unit in StatsUnit.allCases {
+            let local = Stats.buckets(of: store.all(), by: unit, minimumCount: 20, now: Date(timeIntervalSince1970: 1_800_000_000), zone: .gmt)
+            let day = Date.ISO8601FormatStyle().year().month().day()
+            let path = "stats?unit=\(unit.rawValue)&from=\(local[0].start.formatted(day))&to=\(local.last!.end.formatted(day))"
+            let remote = try #require(try await get(path, logins)["buckets"] as? [[String: Any]])
+            #expect(remote.map { $0["start_date"] as? String } == local.map { $0.start.formatted(day) })
+            #expect(remote.map { $0["run_count"] as? Int } == local.map(\.runCount) && local.map(\.runCount).reduce(0, +) == 4)
+            #expect(remote.map { $0["moving_ms"] as? Int } == local.map(\.movingMs))
+            for (r, l) in zip(remote, local) {
+                #expect(abs(r["distance_m"] as! Double - l.distanceM) < 0.01)
+                #expect(abs((r["avg_pace_s"] as? Double ?? -1) - (l.averagePaceS ?? -1)) < 0.01)
+            }
+        }
     }
 
     @Test func expiredTokenIsRefreshedOnce() async throws {
