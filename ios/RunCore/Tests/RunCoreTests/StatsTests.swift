@@ -2,12 +2,12 @@ import Foundation
 import Testing
 @testable import RunCore
 
-private func run(_ start: String, zone: String = "Asia/Tokyo", meters: Double, seconds: Int) -> RunState {
+private func run(_ start: String, zone: String = "Asia/Tokyo", meters: Double, seconds: Int) -> RunSummary {
     let header = RunHeader(device: .iphone, startedAt: try! Date(start, strategy: .iso8601), timeZone: zone,
                            goal: Goal(target: .distance(meters: 1000), paceS: 360))
     let steps = seconds / 5
     let fixes = (0...steps).map { Event.fix(Fix(ms: $0 * 5000, lat: 35 + meters / Double(steps) * Double($0) / 111_195, lon: 139.7, alt: 0, acc: 5)) }
-    return RunState(events: [.start(header)] + fixes + [.end(ms: seconds * 1000)])!
+    return RunSummary(RunState(events: [.start(header)] + fixes + [.end(ms: seconds * 1000)])!)
 }
 
 private func day(_ date: Date) -> String { date.formatted(.iso8601.year().month().day()) }

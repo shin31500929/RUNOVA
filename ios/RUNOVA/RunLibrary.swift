@@ -6,15 +6,20 @@ import WatchConnectivity
 /// 端末内の履歴。Watch から届いた記録もここで受け取る。
 @MainActor @Observable
 final class RunLibrary: NSObject {
-    private(set) var runs: [RunState] = []
+    private(set) var runs: [RunSummary] = []
+    /// 起動してから一度でも読み終えたか
+    private(set) var isLoaded = false
     private(set) var importFailed = false
     @ObservationIgnored var onImport: () -> Void = {}
     @ObservationIgnored var onDelete: () -> Void = {}
     @ObservationIgnored private var watchContext: WatchContext?
     @ObservationIgnored private nonisolated let store: RunStore
+    @ObservationIgnored private let reader: Reader
+    @ObservationIgnored private var reloads = 0
 
     init(store: RunStore) {
         self.store = store
+        reader = Reader(store: store)
         super.init()
         reload()
         if WCSession.isSupported() {
@@ -23,7 +28,21 @@ final class RunLibrary: NSObject {
         }
     }
 
-    func reload() { runs = store.visible() }
+    /// 記録が多くても画面を止めないよう、読むのは別のスレッドで行う
+    func reload() {
+        reloads += 1
+        let current = reloads
+        Task {
+            let runs = await reader.visible()
+            guard current == reloads else { return } // 後から始めた読み込みの結果を使う
+            self.runs = runs
+            isLoaded = true
+        }
+    }
+
+    /// 地図や区間など、一覧にない内容も読む
+    nonisolated func load(_ id: UUID) async -> RunState? { store.load(id) }
+
     func file(for run: RunState) -> URL { store.url(for: run.header.id) }
 
     func delete(_ run: RunState) throws {
@@ -68,6 +87,13 @@ final class RunLibrary: NSObject {
         reload()
         onImport()
     }
+}
+
+/// 控えのファイルを同時に書かないよう、1 つずつ読む
+private actor Reader {
+    let store: RunStore
+    init(store: RunStore) { self.store = store }
+    func visible() -> [RunSummary] { store.visible() }
 }
 
 extension RunLibrary: WCSessionDelegate {

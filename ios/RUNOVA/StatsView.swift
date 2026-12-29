@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 週・月・年ごとの走行距離と平均ペース。端末内の記録から計算するので、圏外でも見られる。
 struct StatsView: View {
-    let runs: [RunState]
+    let runs: [RunSummary]
     @State private var unit = StatsUnit.week
     @State private var selection: String?
 

@@ -515,7 +515,7 @@ struct ServerTests {
         let (client, logins) = try await login()
         #expect(await syncPendingRuns(store: store, client: client) == .done)
         for unit in StatsUnit.allCases {
-            let local = Stats.buckets(of: store.all(), by: unit, minimumCount: 20, now: Date(timeIntervalSince1970: 1_800_000_000), zone: .gmt)
+            let local = Stats.buckets(of: store.visible(), by: unit, minimumCount: 20, now: Date(timeIntervalSince1970: 1_800_000_000), zone: .gmt)
             let day = Date.ISO8601FormatStyle().year().month().day()
             let path = "stats?unit=\(unit.rawValue)&from=\(local[0].start.formatted(day))&to=\(local.last!.end.formatted(day))"
             let remote = try #require(try await get(path, logins)["buckets"] as? [[String: Any]])

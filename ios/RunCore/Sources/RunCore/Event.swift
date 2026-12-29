@@ -68,7 +68,7 @@ public struct RouteSummary: Codable, Hashable, Sendable {
     public let splits: [Split]
 }
 
-/// 走行中に起きたこと。端末にはこの列だけを保存し、距離やスコアは毎回ここから計算する。
+/// 走行中に起きたこと。端末にはこの列を保存し、距離やスコアはここから計算する。一覧用の控え（RunSummary）も、ここから作り直せる。
 public enum Event: Codable, Hashable, Sendable {
     case start(RunHeader)
     case fix(Fix)

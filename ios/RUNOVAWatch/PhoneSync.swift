@@ -25,8 +25,7 @@ final class PhoneSync: NSObject {
         let session = WCSession.default
         guard session.activationState == .activated, session.isCompanionAppInstalled else { return }
         let sending = Set(session.outstandingFileTransfers.compactMap { $0.file.metadata?[Self.idKey] as? String })
-        for run in store.all() where run.isFinished && !store.isSynced(run.header.id) {
-            let id = run.header.id
+        for id in store.unsynced() {
             if !sending.contains(id.uuidString) { session.transferFile(store.url(for: id), metadata: [Self.idKey: id.uuidString]) }
         }
     }
