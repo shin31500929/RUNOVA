@@ -10,6 +10,7 @@ final class RunLibrary: NSObject {
     private(set) var importFailed = false
     @ObservationIgnored var onImport: () -> Void = {}
     @ObservationIgnored var onDelete: () -> Void = {}
+    @ObservationIgnored private var watchContext: WatchContext?
     @ObservationIgnored private nonisolated let store: RunStore
 
     init(store: RunStore) {
@@ -49,6 +50,19 @@ final class RunLibrary: NSObject {
         for id in ids { WCSession.default.transferUserInfo(["deleted": id.uuidString]) }
     }
 
+    /// 設定を Watch に送る。まだ送れなければ、送れるようになったときに最新のものを送る
+    func sendToWatch(_ context: WatchContext) {
+        watchContext = context
+        sendWatchContext()
+    }
+
+    private func sendWatchContext() {
+        guard let watchContext, WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isWatchAppInstalled else { return }
+        try? session.updateApplicationContext(watchContext.dictionary)
+    }
+
     private func received(failed: Bool) {
         importFailed = failed
         reload()
@@ -57,7 +71,15 @@ final class RunLibrary: NSObject {
 }
 
 extension RunLibrary: WCSessionDelegate {
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {}
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
+        Task { @MainActor in sendWatchContext() }
+    }
+
+    /// Watch のアプリが後から入ったとき
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in sendWatchContext() }
+    }
+
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() } // Watch を切り替えたとき
 

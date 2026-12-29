@@ -28,6 +28,6 @@ struct RUNOVAWatchApp: App {
     @WKApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        WindowGroup { WatchRootView(recorder: delegate.recorder) }
+        WindowGroup { WatchRootView(recorder: delegate.recorder, sync: delegate.sync) }
     }
 }

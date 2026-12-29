@@ -38,6 +38,13 @@ struct GoalPicker: View {
             ?? Goal(target: .distance(meters: 5000), paceS: 360)
     }
 
+    /// 走る前の画面の初期値。デフォルトの目標ペースがあれば、前回のペースより優先する
+    static func initialGoal(defaultPaceS: Int?) -> Goal {
+        var goal = lastGoal()
+        if let defaultPaceS { goal.paceS = defaultPaceS }
+        return goal
+    }
+
     static func remember(_ goal: Goal) {
         UserDefaults.standard.set(try? JSONEncoder().encode(goal), forKey: key)
     }

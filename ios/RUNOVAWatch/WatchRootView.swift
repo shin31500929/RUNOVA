@@ -3,11 +3,12 @@ import SwiftUI
 
 struct WatchRootView: View {
     let recorder: RunRecorder
+    let sync: PhoneSync
 
     var body: some View {
         switch recorder.phase {
         case .idle:
-            if let run = recorder.unfinished { RecoveryView(recorder: recorder, run: run) } else { SetupView(recorder: recorder) }
+            if let run = recorder.unfinished { RecoveryView(recorder: recorder, run: run) } else { SetupView(recorder: recorder, defaultPaceS: sync.defaultPaceS) }
         case .countdown(let second):
             VStack {
                 Text("\(second)").font(.system(size: 90, weight: .bold, design: .rounded)).contentTransition(.numericText())
@@ -21,7 +22,14 @@ struct WatchRootView: View {
 
 private struct SetupView: View {
     let recorder: RunRecorder
-    @State private var goal = GoalPicker.lastGoal()
+    let defaultPaceS: Int?
+    @State private var goal: Goal
+
+    init(recorder: RunRecorder, defaultPaceS: Int?) {
+        self.recorder = recorder
+        self.defaultPaceS = defaultPaceS
+        _goal = State(initialValue: GoalPicker.initialGoal(defaultPaceS: defaultPaceS))
+    }
 
     var body: some View {
         NavigationStack {
@@ -42,6 +50,8 @@ private struct SetupView: View {
             }
             .navigationTitle("RUNOVA")
         }
+        // この画面を開いている間に iPhone で変わったとき。ほかの項目は選んだまま残す
+        .onChange(of: defaultPaceS) { goal.paceS = GoalPicker.initialGoal(defaultPaceS: defaultPaceS).paceS }
         .task { await recorder.requestPermissions() }
     }
 }

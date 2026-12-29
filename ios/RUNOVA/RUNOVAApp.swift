@@ -16,6 +16,8 @@ struct RUNOVAApp: App {
         library.onImport = { sync?.sync() }
         library.onDelete = { sync?.sync() }
         sync?.onForget = { [weak library] in library?.deleteFromWatch($0) }
+        library.sendToWatch(WatchContext(defaultPaceS: sync?.defaultTargetPaceS))
+        sync?.onDefaultPaceChange = { [weak library] in library?.sendToWatch(WatchContext(defaultPaceS: $0)) }
         sync?.onChange = { [weak library] in library?.reload() }
         recorder.onFinish = { [weak library] _ in
             library?.reload()
