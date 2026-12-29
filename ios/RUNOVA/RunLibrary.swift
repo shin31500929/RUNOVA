@@ -8,6 +8,7 @@ import WatchConnectivity
 final class RunLibrary: NSObject {
     private(set) var runs: [RunState] = []
     private(set) var importFailed = false
+    @ObservationIgnored var onImport: () -> Void = {}
     @ObservationIgnored private nonisolated let store: RunStore
 
     init(store: RunStore) {
@@ -26,6 +27,7 @@ final class RunLibrary: NSObject {
     private func received(failed: Bool) {
         importFailed = failed
         reload()
+        onImport()
     }
 }
 

@@ -6,6 +6,7 @@ import SwiftUI
 struct RunDetailView: View {
     let run: RunState
     let file: URL
+    let status: ServerSync.Status?
 
     var body: some View {
         List {
@@ -24,6 +25,7 @@ struct RunDetailView: View {
                 LabeledContent("時間", value: Format.duration(ms: run.movingMs))
                 LabeledContent("平均ペース", value: "\(Format.pace(run.averagePaceS)) /km")
                 LabeledContent("目標", value: run.goalReached ? "達成" : "途中終了")
+                if let status { LabeledContent("サーバー", value: status.label.text) }
                 if !run.heartRates.isEmpty {
                     LabeledContent("平均心拍数", value: "\(run.heartRates.map(\.bpm).reduce(0, +) / run.heartRates.count) bpm")
                 }

@@ -22,6 +22,10 @@
 			isa = PBXBuildFile;
 			productRef = 52554E4F5641000000000019;
 		};
+		52554E4F5641000000000026 = {
+			isa = PBXBuildFile;
+			productRef = 52554E4F5641000000000025;
+		};
 		52554E4F5641000000000017 = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 52554E4F5641000000000016;
@@ -93,6 +97,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				52554E4F564100000000001A,
+				52554E4F5641000000000026,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,6 +170,7 @@
 			);
 			packageProductDependencies = (
 				52554E4F5641000000000019,
+				52554E4F5641000000000025,
 			);
 		};
 		52554E4F5641000000000016 = {
@@ -317,6 +323,10 @@
 		52554E4F564100000000000B = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RunCore;
+		};
+		52554E4F5641000000000025 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RunAPI;
 		};
 		52554E4F5641000000000019 = {
 			isa = XCSwiftPackageProductDependency;

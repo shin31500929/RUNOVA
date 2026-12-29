@@ -39,6 +39,8 @@ docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/
 DATABASE_URL='postgres://postgres:runova-local@127.0.0.1:55432/runova' JWT_SECRET="$(openssl rand -hex 32)" go run ./cmd/api
 ```
 
+Google や Apple の設定がまだないときは、`./cmd/api` の代わりに `./cmd/devapi` を起動します。`dev:名前` という ID トークンで誰でもログインできる開発用のサーバーで、このコンピューターの中でしか動きません。
+
 | 環境変数 | 必須 | 内容 |
 |---|---|---|
 | DATABASE_URL | はい | PostgreSQL の接続先 |

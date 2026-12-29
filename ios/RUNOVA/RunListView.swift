@@ -4,6 +4,7 @@ import SwiftUI
 struct RunListView: View {
     let library: RunLibrary
     let recorder: RunRecorder
+    let sync: ServerSync?
     @State private var showsRecorder = false
 
     var body: some View {
@@ -23,7 +24,7 @@ struct RunListView: View {
                     Label("Watchから届いた記録を読み込めませんでした", systemImage: "exclamationmark.triangle")
                 }
                 ForEach(library.runs, id: \.header.id) { run in
-                    NavigationLink(value: run.header.id) { RunRow(run: run) }
+                    NavigationLink(value: run.header.id) { RunRow(run: run, status: sync?.status(of: run)) }
                 }
             }
             .overlay {
@@ -33,8 +34,11 @@ struct RunListView: View {
                 }
             }
             .navigationTitle("履歴")
+            .toolbar { if let sync { AccountMenu(sync: sync) } }
             .navigationDestination(for: UUID.self) { id in
-                if let run = library.runs.first(where: { $0.header.id == id }) { RunDetailView(run: run, file: library.file(for: run)) }
+                if let run = library.runs.first(where: { $0.header.id == id }) {
+                    RunDetailView(run: run, file: library.file(for: run), status: sync?.status(of: run))
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 Button { showsRecorder = true } label: {
@@ -50,17 +54,50 @@ struct RunListView: View {
     }
 }
 
+private struct AccountMenu: View {
+    let sync: ServerSync
+
+    var body: some View {
+        Menu("アカウント", systemImage: sync.isLoggedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle") {
+            if sync.isLoggedIn {
+                Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
+                Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
+            } else {
+                #if DEBUG
+                if sync.loginFailed { Text("ログインできませんでした。サーバーが動いているか確認してください") }
+                Button("開発用ログイン", systemImage: "hammer") { Task { await sync.developmentLogin() } }
+                #endif
+            }
+        }
+    }
+}
+
+extension ServerSync.Status {
+    var label: (text: String, icon: String) {
+        switch self {
+        case .synced: ("保存済み", "checkmark.icloud")
+        case .sending: ("送信中", "arrow.clockwise.icloud")
+        case .pending: ("未送信", "icloud.slash")
+        case .rejected: ("送信できません", "exclamationmark.icloud")
+        }
+    }
+}
+
 private struct RunRow: View {
     let run: RunState
+    let status: ServerSync.Status?
 
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
                 Text("\(Format.km(run.distanceM)) km").font(.title3.bold().monospacedDigit())
                 Text("\(Format.duration(ms: run.movingMs)) · \(Format.pace(run.averagePaceS)) /km").font(.subheadline.monospacedDigit())
-                Label(run.header.startedAt.formatted(date: .abbreviated, time: .shortened),
-                      systemImage: run.header.device == .watch ? "applewatch" : "iphone")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Label(run.header.startedAt.formatted(date: .abbreviated, time: .shortened),
+                          systemImage: run.header.device == .watch ? "applewatch" : "iphone")
+                    if let status { Label(status.label.text, systemImage: status.label.icon).labelStyle(.iconOnly) }
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if let score = run.score { Text("\(score.total)点").font(.title2.bold()).foregroundStyle(.tint) }
