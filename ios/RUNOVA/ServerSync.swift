@@ -14,6 +14,9 @@ final class ServerSync {
     private(set) var isLoggedIn = false
     private(set) var isSyncing = false
     var loginError: String?
+    /// まだ確かめていなければ外側が nil、同意がなければ内側が nil
+    private(set) var heartRateConsent: HeartRateConsent??
+    private(set) var declinedHeartRateConsent = false
     /// 履歴に出す記録が変わったときに呼ぶ
     @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private let store: RunStore
@@ -22,6 +25,7 @@ final class ServerSync {
     @ObservationIgnored private var needsAnotherPass = false
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var retryDelay = ServerSync.firstRetry
+    @ObservationIgnored private var consentUser: UUID?
     private static let firstRetry = 30.0
 
     /// 送信先が決まっていないビルドでは nil になり、記録は端末にだけ残る。
@@ -37,7 +41,7 @@ final class ServerSync {
     private init(store: RunStore, baseURL: URL) {
         self.store = store
         client = APIClient(baseURL: baseURL, logins: KeychainLogins())
-        isLoggedIn = client.userID != nil
+        updateLogin()
         network.pathUpdateHandler = { @Sendable [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in self?.sync() }
@@ -55,7 +59,7 @@ final class ServerSync {
 
     func sync() {
         guard !isSyncing else { return needsAnotherPass = true } // 送信中に増えた記録も送る
-        isLoggedIn = client.userID != nil
+        updateLogin()
         guard isLoggedIn else { return }
         retry?.cancel()
         isSyncing = true
@@ -68,7 +72,8 @@ final class ServerSync {
                 outcome = await syncPendingRuns(store: store, client: client)
             } while needsAnotherPass && outcome != .retryLater // 途中でアカウントが切り替わったら、新しい方で続ける
             isSyncing = false
-            isLoggedIn = client.userID != nil
+            updateLogin()
+            await updateConsent()
             onChange()
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
             UIApplication.shared.endBackgroundTask(background)
@@ -87,7 +92,57 @@ final class ServerSync {
     func logout() async {
         retry?.cancel()
         do { try await client.logout() } catch { loginError = "ログアウトできませんでした。もう一度お試しください" }
+        updateLogin()
+    }
+
+    private func updateLogin() {
         isLoggedIn = client.userID != nil
+        if client.userID != consentUser {
+            consentUser = client.userID
+            heartRateConsent = nil
+        }
+        declinedHeartRateConsent = declinedKey.map(UserDefaults.standard.bool) ?? false
+    }
+
+    // MARK: 心拍数の同意
+
+    /// 「同意しない」を選んだことを覚え、履歴で繰り返し勧めない。説明が変われば、もう一度だけ知らせる
+    private var declinedKey: String? { client.userID.map { "heart-rate-declined-\(HeartRateConsent.currentPolicy)-\($0)" } }
+
+    func declineHeartRateConsent() {
+        guard let declinedKey else { return }
+        UserDefaults.standard.set(true, forKey: declinedKey)
+        declinedHeartRateConsent = true
+    }
+
+    func loadHeartRateConsent() async throws { try await changeConsent { _ = try await $0.me(as: $1) } }
+
+    func grantHeartRateConsent() async throws {
+        try await changeConsent { try await $0.grantHeartRateConsent(as: $1) }
+        sync() // 端末に残っている心拍数を送る
+    }
+
+    func revokeHeartRateConsent() async throws {
+        try await changeConsent { try await $0.revokeHeartRateConsent(as: $1) }
+        declineHeartRateConsent() // 撤回した人に、履歴で勧め直さない
+    }
+
+    private func changeConsent(_ action: (APIClient, UUID) async throws -> Void) async throws {
+        guard let userID = client.userID else { throw APIError.loginRequired }
+        do {
+            try await action(client, userID)
+        } catch {
+            updateLogin()
+            throw error
+        }
+        await updateConsent()
+    }
+
+    /// 撤回に失敗したときなど、状態がわからない間は前の表示のままにする
+    private func updateConsent() async {
+        guard let userID = client.userID, let known = await client.heartRateConsent(of: userID), userID == client.userID else { return }
+        updateLogin()
+        heartRateConsent = .some(known)
     }
 
     /// Google の画面を出してログインする。authenticate はその画面を開き、戻ってきた URL を返す。

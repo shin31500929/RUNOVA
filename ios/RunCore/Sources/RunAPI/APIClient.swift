@@ -10,6 +10,18 @@ public struct Tokens: Codable, Sendable, Equatable {
 public struct Me: Decodable, Sendable {
     public let id: UUID
     public let displayName: String
+    public let heartRateConsent: HeartRateConsent?
+}
+
+/// 心拍数をサーバーに保存することへの同意
+public struct HeartRateConsent: Decodable, Sendable, Equatable {
+    /// アプリが今見せている説明の版。説明の意味を変えたら上げる
+    public static let currentPolicy = "1"
+
+    public let policyVersion: String
+    public let grantedAt: Date
+    /// 古い説明への同意では、新しい心拍数を送らない
+    public var isCurrent: Bool { policyVersion == Self.currentPolicy }
 }
 
 /// ログイン中のアカウントとそのトークン
@@ -38,6 +50,10 @@ public actor APIClient {
     private let store: any LoginStore
     private let session: URLSession
     private var refreshing: Task<Login, any Error>?
+    /// 最後に確かめた同意の状態。確かめるまでは nil で、心拍数を送らない
+    private var knownConsent: (userID: UUID, consent: HeartRateConsent?)?
+    /// 同意を変えるたびに増やし、変える前に取得した古い状態で上書きしないようにする
+    private var consentChanges = 0
 
     public init(baseURL: URL, logins: any LoginStore, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -61,16 +77,61 @@ public actor APIClient {
         try store.save(nil)
     }
 
-    public func me() async throws -> Me { try decode(await authorized("GET", "me")) }
+    public func me(as userID: UUID? = nil) async throws -> Me {
+        let changes = consentChanges
+        let me: Me = try decode(await authorized("GET", "me", as: userID))
+        if changes == consentChanges { knownConsent = (me.id, me.heartRateConsent) }
+        return me
+    }
+
+    // MARK: 心拍数の同意
+
+    /// まだ確かめていなければ外側が nil、同意がなければ内側が nil
+    public func heartRateConsent(of userID: UUID) -> HeartRateConsent?? {
+        knownConsent.flatMap { $0.userID == userID ? .some($0.consent) : nil }
+    }
+
+    public func grantHeartRateConsent(as userID: UUID) async throws {
+        struct Body: Encodable { let policyVersion: String }
+        consentChanges += 1
+        let changes = consentChanges
+        let consent: HeartRateConsent = try decode(await authorized("PUT", "me/consents/heart-rate", body: Body(policyVersion: HeartRateConsent.currentPolicy), as: userID))
+        guard changes == consentChanges else { return }
+        consentChanges += 1
+        knownConsent = (userID, consent)
+    }
+
+    /// 応答を待たずに、この端末からの心拍数の送信を止める。失敗しても、次に状態を確かめるまで送らない。
+    public func revokeHeartRateConsent(as userID: UUID) async throws {
+        consentChanges += 1
+        let changes = consentChanges
+        knownConsent = nil
+        _ = try await authorized("DELETE", "me/consents/heart-rate", as: userID)
+        guard changes == consentChanges else { return }
+        consentChanges += 1
+        knownConsent = (userID, nil)
+    }
+
+    // MARK: 記録
 
     /// 同じ走行を何度送っても、サーバー上は 1 件のままになる。
     /// 送る直前にアカウントが切り替わっていたら、送らずに loginRequired を返す。
-    public func upload(_ run: RunState, as userID: UUID) async throws {
+    /// 心拍数は、今の説明への同意を確かめてあるときだけ含める。
+    public func upload(_ run: RunState, revision: Int = 1, as userID: UUID) async throws -> ServerCopy {
+        struct Response: Decodable {
+            struct Skipped: Decodable { let field: String }
+            let skipped: [Skipped]
+        }
+        var consent: HeartRateConsent?
+        if !run.heartRates.isEmpty, let known = heartRateConsent(of: userID) ?? nil, known.isCurrent { consent = known }
         do {
-            _ = try await authorized("PUT", "runs/\(run.header.id.uuidString.lowercased())", body: RunUpload(run, includesHeartRate: false), as: userID)
+            let response: Response = try decode(await authorized("PUT", "runs/\(run.header.id.uuidString.lowercased())",
+                                                                 body: RunUpload(run, revision: revision, includesHeartRate: consent != nil), as: userID))
+            if response.skipped.contains(where: { $0.field == "heart_rate" }) { consent = nil }
         } catch APIError.rejected(code: "stale_revision"), APIError.rejected(code: "run_deleted") {
             // より新しい版があるか、削除済み。どちらも送る必要がない
         }
+        return ServerCopy(revision: revision, heartRateConsent: consent?.grantedAt)
     }
 
     // MARK: 通信

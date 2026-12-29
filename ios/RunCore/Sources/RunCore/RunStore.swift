@@ -47,6 +47,18 @@ public final class Journal {
     deinit { try? handle.close() }
 }
 
+/// サーバーに保存された内容
+public struct ServerCopy: Codable, Sendable, Equatable {
+    public let revision: Int
+    /// 心拍数も保存したとき、もとになった同意の日時。撤回して同意し直すと、送り直しが必要だとわかる
+    public let heartRateConsent: Date?
+
+    public init(revision: Int, heartRateConsent: Date?) {
+        self.revision = revision
+        self.heartRateConsent = heartRateConsent
+    }
+}
+
 public struct RunStore: Sendable {
     public enum ImportError: Error { case invalidFile }
     private let directory: URL
@@ -90,6 +102,17 @@ public struct RunStore: Sendable {
     /// 送り先（Watch なら iPhone、iPhone ならサーバー）に保存された
     public func markSynced(_ id: UUID) throws { try Data().write(to: mark(id, "synced")) }
     public func isSynced(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "synced").path) }
+
+    public func markSynced(_ id: UUID, as copy: ServerCopy) throws {
+        try JSONEncoder().encode(copy).write(to: mark(id, "synced"), options: .atomic)
+    }
+
+    /// 未送信なら nil。中身のない印は、心拍数を送らなかったころのもの
+    public func serverCopy(of id: UUID) -> ServerCopy? {
+        guard isSynced(id) else { return nil }
+        return (try? Data(contentsOf: mark(id, "synced"))).flatMap { try? JSONDecoder().decode(ServerCopy.self, from: $0) }
+            ?? ServerCopy(revision: 1, heartRateConsent: nil)
+    }
 
     /// 送り先に受け付けられなかった。送り直しても変わらない
     public func markRejected(_ id: UUID) throws { try Data().write(to: mark(id, "rejected")) }

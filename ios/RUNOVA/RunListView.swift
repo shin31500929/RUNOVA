@@ -7,6 +7,7 @@ struct RunListView: View {
     let recorder: RunRecorder
     let sync: ServerSync?
     @State private var showsRecorder = false
+    @State private var showsConsent = false
 
     var body: some View {
         NavigationStack {
@@ -23,6 +24,13 @@ struct RunListView: View {
                 }
                 if library.importFailed {
                     Label("Watchから届いた記録を読み込めませんでした", systemImage: "exclamationmark.triangle")
+                }
+                if asksForConsent {
+                    Section {
+                        Button { showsConsent = true } label: {
+                            Label("心拍数もサーバーに保存できます", systemImage: "heart")
+                        }
+                    }
                 }
                 if let week = Stats.buckets(of: library.runs, by: .week).last, !library.runs.isEmpty {
                     Section {
@@ -48,7 +56,7 @@ struct RunListView: View {
                 }
             }
             .navigationTitle("履歴")
-            .toolbar { if let sync { AccountMenu(sync: sync) } }
+            .toolbar { if let sync { AccountMenu(sync: sync, showsConsent: $showsConsent) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
                     RunDetailView(run: run, file: library.file(for: run), status: sync?.status(of: run))
@@ -65,17 +73,26 @@ struct RunListView: View {
             }
         }
         .fullScreenCover(isPresented: $showsRecorder) { RecordView(recorder: recorder) }
+        .sheet(isPresented: $showsConsent) { if let sync { HeartRateConsentView(sync: sync) } }
+    }
+
+    /// 心拍数のある記録が端末にあり、まだ選んでいない（または説明が変わった）ときだけ知らせる
+    private var asksForConsent: Bool {
+        guard let sync, sync.isLoggedIn, !sync.declinedHeartRateConsent, let consent = sync.heartRateConsent, consent?.isCurrent != true else { return false }
+        return library.runs.contains { !$0.heartRates.isEmpty }
     }
 }
 
 private struct AccountMenu: View {
     @Bindable var sync: ServerSync
+    @Binding var showsConsent: Bool
     @Environment(\.webAuthenticationSession) private var webAuthentication
 
     var body: some View {
         Menu("アカウント", systemImage: sync.isLoggedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle") {
             if sync.isLoggedIn {
                 Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
+                Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
                 Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
             } else {
                 if ServerSync.isGoogleAvailable { Button("Googleでログイン") { Task { await loginWithGoogle() } } }
