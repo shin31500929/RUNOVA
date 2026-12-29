@@ -6,6 +6,7 @@ struct RUNOVAApp: App {
     // Watch からの記録はアプリがバックグラウンドで起動したときにも届くため、画面より先に受信を始める
     @State private var library: RunLibrary
     @State private var recorder: RunRecorder
+    @State private var showsSplash: Bool
     private let sync: ServerSync?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -26,10 +27,19 @@ struct RUNOVAApp: App {
         self.sync = sync
         _library = State(initialValue: library)
         _recorder = State(initialValue: recorder)
+        // 走行中に終了してしまったときは、待たせずに再開できるようにする
+        _showsSplash = State(initialValue: recorder.unfinished == nil)
     }
 
     var body: some Scene {
-        WindowGroup { RunListView(library: library, recorder: recorder, sync: sync) }
-            .onChange(of: scenePhase) { _, phase in if phase == .active { sync?.sync() } }
+        WindowGroup {
+            ZStack {
+                RunListView(library: library, recorder: recorder, sync: sync)
+                if showsSplash {
+                    SplashView { withAnimation(.easeOut(duration: 0.25)) { showsSplash = false } }.zIndex(1)
+                }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { sync?.sync() } }
     }
 }
