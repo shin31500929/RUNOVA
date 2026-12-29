@@ -39,9 +39,14 @@ final class RunLibrary: NSObject {
     }
 
     private func deleted(_ run: RunState) {
-        // Watch には転送後も控えが残っている
-        if run.header.device == .watch, WCSession.isSupported() { WCSession.default.transferUserInfo(["deleted": run.header.id.uuidString]) }
+        if run.header.device == .watch { deleteFromWatch([run.header.id]) }
         onDelete()
+    }
+
+    /// Watch には転送後も控えが残っている
+    func deleteFromWatch(_ ids: [UUID]) {
+        guard WCSession.isSupported() else { return }
+        for id in ids { WCSession.default.transferUserInfo(["deleted": id.uuidString]) }
     }
 
     private func received(failed: Bool) {

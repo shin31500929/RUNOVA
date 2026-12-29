@@ -215,3 +215,29 @@ private func savedRun(in store: RunStore) throws -> UUID {
     try store.importFile(copy.appendingPathExtension("2"))
     #expect(store.load(other)?.segments.isEmpty == true)
 }
+
+@Test func forgettingAnAccountReleasesOrDeletesRuns() throws {
+    let user = UUID(), other = UUID()
+    for deletes in [false, true] {
+        let store = try temporaryStore(), foreign = try savedRun(in: store)
+        try store.claimRuns(for: other)
+        let kept = try savedRun(in: store), gone = try savedRun(in: store)
+        try store.claimRuns(for: user)
+        try store.markSynced(kept)
+        try store.deleteRoute(kept)
+        try store.delete(gone)
+        let unowned = try savedRun(in: store), unfinished = header()
+        try store.create(unfinished).flush()
+
+        var deleted: [UUID] = []
+        try store.forget(user, deletingRuns: deletes) { deleted.append($0) }
+        #expect(Set(deleted) == (deletes ? [kept, unowned] : []))
+        #expect(Set(store.visible().map(\.header.id)) == (deletes ? [] : [kept, unowned]))
+        #expect(store.load(unfinished.id) != nil && store.lastUser == nil)
+        #expect(store.load(foreign) != nil && store.owner(of: foreign) == other) // 別の人の記録には触れない
+        for id in [kept, gone, unowned] {
+            #expect(store.owner(of: id) == nil && !store.isSynced(id) && !store.isRouteDeletionPending(id))
+        }
+        #expect(store.pendingDeletions(for: user).isEmpty && store.isDeleted(gone))
+    }
+}

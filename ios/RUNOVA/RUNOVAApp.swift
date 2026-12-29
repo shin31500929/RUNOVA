@@ -15,6 +15,7 @@ struct RUNOVAApp: App {
         let library = RunLibrary(store: store), recorder = RunRecorder(store: store), sync = ServerSync.make(store: store)
         library.onImport = { sync?.sync() }
         library.onDelete = { sync?.sync() }
+        sync?.onForget = { [weak library] in library?.deleteFromWatch($0) }
         sync?.onChange = { [weak library] in library?.reload() }
         recorder.onFinish = { [weak library] _ in
             library?.reload()

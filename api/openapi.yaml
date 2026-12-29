@@ -108,6 +108,7 @@ paths:
       tags: [me]
       operationId: deleteAccount
       summary: アカウントとサーバー上の全データを削除する
+      description: 応答が届かずに送り直した場合、アクセストークンの期限内なら、削除済みでも 204 を返す。
       requestBody:
         required: true
         content:

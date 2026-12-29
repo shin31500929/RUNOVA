@@ -45,6 +45,7 @@ public func syncPendingRuns(store: RunStore, client: APIClient) async -> SyncOut
         let consent = (await client.heartRateConsent(of: userID) ?? nil).flatMap { $0.isCurrent ? $0 : nil }
         let needsHeartRate = consent != nil && !run.heartRates.isEmpty
         if let copy, !needsHeartRate || copy.heartRateConsent == consent?.grantedAt { continue }
+        if Task.isCancelled { return .retryLater } // アカウントの削除を始めた
         // 送る前に端末で削除されていれば、読み直した内容に従う
         guard let run = store.load(run.header.id), !store.isDeleted(run.header.id) else { continue }
         do {

@@ -63,6 +63,8 @@ func New(st *store.Store, ids IDTokenVerifier, access *auth.AccessTokens, log *s
 	v1.POST("/auth/sessions", s.handle(s.createSession))
 	v1.POST("/auth/refresh", s.handle(s.refreshSession))
 
+	v1.POST("/me/deletion", s.authenticateDeletion, s.handle(s.deleteAccount))
+
 	authed := v1.Group("", s.authenticate)
 	authed.POST("/auth/logout", s.handle(s.logout))
 	authed.GET("/me", s.handle(s.getMe))
@@ -95,16 +97,21 @@ func (s *Server) logRequests(c *gin.Context) {
 		slog.Int("status", c.Writer.Status()), slog.Duration("took", time.Since(start)))
 }
 
-func (s *Server) authenticate(c *gin.Context) {
+// identify は、セッションが切れていても、トークンが本物なら誰のものかを返す。
+func (s *Server) identify(c *gin.Context) (auth.Identity, error) {
 	scheme, raw, _ := strings.Cut(c.GetHeader("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
-		s.fail(c, auth.ErrInvalidAccessToken)
-		return
+		return auth.Identity{}, auth.ErrInvalidAccessToken
 	}
 	id, err := s.access.Parse(raw)
 	if err == nil {
 		err = s.store.CheckSession(c.Request.Context(), id.SessionID, id.UserID)
 	}
+	return id, err
+}
+
+func (s *Server) authenticate(c *gin.Context) {
+	id, err := s.identify(c)
 	if err != nil {
 		s.fail(c, err)
 		return

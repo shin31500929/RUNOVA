@@ -787,3 +787,141 @@ func TestUpdateMe(t *testing.T) {
 		t.Errorf("他人の名前が変わった: %v", got)
 	}
 }
+
+func TestDeleteAccount(t *testing.T) {
+	e := newEnv(t)
+	u, other := e.login("hanako"), e.login("taro")
+	second := e.login("hanako") // 別の端末
+	var runID string
+	for _, who := range []login{u, other} {
+		e.consent(who, "1")
+		for i := range 2 {
+			id := uuid.NewString()
+			st, got := e.json("PUT", "/v1/runs/"+id, who.access, sampleRun(1))
+			e.want(201, "", st, got)
+			if i == 0 && who == u {
+				runID = id
+			}
+		}
+	}
+	gone := uuid.NewString()
+	st, got := e.json("PUT", "/v1/runs/"+gone, u.access, sampleRun(1))
+	e.want(201, "", st, got)
+	st, got = e.json("DELETE", "/v1/runs/"+gone, u.access, nil)
+	e.want(204, "", st, got)
+
+	for _, body := range []any{object{}, object{"confirm": false}, object{"confirm": "true"}} {
+		st, got = e.json("POST", "/v1/me/deletion", u.access, body)
+		e.want(400, "invalid_request", st, got)
+	}
+	st, got = e.json("POST", "/v1/me/deletion", "", object{"confirm": true})
+	e.want(401, "invalid_token", st, got)
+	if e.count(`SELECT count(*) FROM users`) != 2 {
+		t.Fatal("確認なしで削除された")
+	}
+	for range 2 { // 応答が届かずに送り直した場合も成功
+		st, got = e.json("POST", "/v1/me/deletion", u.access, object{"confirm": true})
+		e.want(204, "", st, got)
+	}
+
+	// 本人の行はどの表にも残らず、ほかの人の行は減らない
+	for table, want := range map[string]int{
+		"users": 1, "auth_identities": 1, "auth_sessions": 1, "heart_rate_consents": 1, "runs": 2, "run_splits": 6, "run_scores": 2,
+		"gps_segments": 2, "cadence_series": 2, "heart_rate_series": 2, "deleted_runs": 0,
+	} {
+		if n := e.count(`SELECT count(*) FROM ` + table); n != want {
+			t.Errorf("%s = %d, want %d", table, n, want)
+		}
+	}
+	// 新しい表を足したときに、上の確認から漏れないようにする
+	if n := e.count(`SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'spatial_ref_sys'`); n != 11 {
+		t.Errorf("表が%d個ある。上の一覧も更新すること", n)
+	}
+	for _, who := range []login{u, second} {
+		st, got = e.json("GET", "/v1/me", who.access, nil)
+		e.want(401, "session_revoked", st, got)
+		st, got = e.json("POST", "/v1/auth/refresh", "", object{"refresh_token": who.refresh})
+		e.want(401, "session_revoked", st, got)
+	}
+
+	// 登録し直すと別のユーザーになり、端末に残した同じ記録をもう一度保存できる
+	again := e.login("hanako")
+	if again.userID == u.userID {
+		t.Fatal("同じユーザーIDが使われた")
+	}
+	st, got = e.json("PUT", "/v1/runs/"+runID, again.access, sampleRun(1))
+	e.want(201, "", st, got)
+
+	// ログアウトしただけのトークンでは削除できない
+	st, got = e.json("POST", "/v1/auth/logout", other.access, nil)
+	e.want(204, "", st, got)
+	st, got = e.json("POST", "/v1/me/deletion", other.access, object{"confirm": true})
+	e.want(401, "session_revoked", st, got)
+}
+
+func TestDeleteAppleAccount(t *testing.T) {
+	e := newEnv(t)
+	st, got := e.json("POST", "/v1/auth/sessions", "", object{"provider": "apple", "id_token": "ok:a", "nonce": "0123456789abcdef"})
+	token := e.want(201, "", st, got)["tokens"].(object)["access_token"].(string)
+	st, got = e.json("POST", "/v1/me/deletion", token, object{"confirm": true})
+	e.want(400, "invalid_request", st, got)
+	st, got = e.json("POST", "/v1/me/deletion", token, object{"confirm": true, "apple_authorization_code": "code"})
+	e.want(204, "", st, got)
+	if e.count(`SELECT count(*) FROM users`) != 0 {
+		t.Fatal("ユーザーが残った")
+	}
+}
+
+// 保存、削除、同意の変更、ログインと重なっても、データが残らず、サーバーエラーも出ない。
+func TestDeleteAccountDuringOtherRequests(t *testing.T) {
+	e := newEnv(t)
+	for round := range 25 {
+		u := e.login(fmt.Sprint("user", round))
+		e.consent(u, "1")
+		ids := make([]string, 6)
+		for i := range ids {
+			ids[i] = uuid.NewString()
+			if i < 4 {
+				st, got := e.json("PUT", "/v1/runs/"+ids[i], u.access, sampleRun(1))
+				e.want(201, "", st, got)
+			}
+		}
+		requests := []func() (int, object){
+			func() (int, object) {
+				return e.json("POST", "/v1/me/deletion", u.access, object{"confirm": true})
+			},
+			func() (int, object) { return e.json("PUT", "/v1/runs/"+ids[0], u.access, sampleRun(2)) },
+			func() (int, object) { return e.json("DELETE", "/v1/runs/"+ids[1], u.access, nil) },
+			func() (int, object) { return e.json("DELETE", "/v1/runs/"+ids[2], u.access, nil) },
+			func() (int, object) { return e.json("DELETE", "/v1/runs/"+ids[3]+"/gps", u.access, nil) },
+			func() (int, object) { return e.json("PUT", "/v1/runs/"+ids[4], u.access, sampleRun(1)) },
+			func() (int, object) { return e.json("PUT", "/v1/runs/"+ids[5], u.access, sampleRun(1)) },
+			func() (int, object) {
+				return e.json("PUT", "/v1/me/consents/heart-rate", u.access, object{"policy_version": "2"})
+			},
+			func() (int, object) { return e.json("DELETE", "/v1/me/consents/heart-rate", u.access, nil) },
+			func() (int, object) { return e.json("PATCH", "/v1/me", u.access, object{"display_name": "x"}) },
+			func() (int, object) {
+				return e.json("POST", "/v1/auth/refresh", "", object{"refresh_token": u.refresh})
+			},
+		}
+		statuses := make([]int, len(requests))
+		var wg sync.WaitGroup
+		for i, f := range requests {
+			wg.Go(func() {
+				time.Sleep(time.Duration((round*7+i*3)%5) * time.Millisecond) // 重なり方を変える
+				var got object
+				if statuses[i], got = f(); statuses[i] >= 500 {
+					t.Errorf("round %d, request %d: %d %v", round, i, statuses[i], got)
+				}
+			})
+		}
+		wg.Wait()
+		if statuses[0] != 204 {
+			t.Fatalf("deletion = %d", statuses[0])
+		}
+		if n := e.count(`SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM runs) + (SELECT count(*) FROM gps_segments) + (SELECT count(*) FROM deleted_runs)`); n != 0 {
+			t.Fatalf("round %d: %d行が残った", round, n)
+		}
+	}
+}

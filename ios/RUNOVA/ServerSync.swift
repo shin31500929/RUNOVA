@@ -23,7 +23,11 @@ final class ServerSync {
     @ObservationIgnored private let client: APIClient
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var needsAnotherPass = false
+    /// アカウントの削除で消した記録を伝える
+    @ObservationIgnored var onForget: ([UUID]) -> Void = { _ in }
     @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var isDeletingAccount = false
     @ObservationIgnored private var retryDelay = ServerSync.firstRetry
     @ObservationIgnored private var consentUser: UUID?
     private static let firstRetry = 30.0
@@ -59,19 +63,20 @@ final class ServerSync {
     }
 
     func sync() {
+        guard !isDeletingAccount else { return }
         guard !isSyncing else { return needsAnotherPass = true } // 送信中に増えた記録も送る
         updateLogin()
         guard isLoggedIn else { return }
         retry?.cancel()
         isSyncing = true
-        Task {
+        syncTask = Task {
             // 走り終えてすぐ画面を閉じても、送り終えるまでの時間をもらう
             let background = UIApplication.shared.beginBackgroundTask()
             var outcome: SyncOutcome
             repeat {
                 needsAnotherPass = false
                 outcome = await syncPendingRuns(store: store, client: client)
-            } while needsAnotherPass && outcome != .retryLater // 途中でアカウントが切り替わったら、新しい方で続ける
+            } while needsAnotherPass && outcome != .retryLater && !isDeletingAccount // 途中でアカウントが切り替わったら、新しい方で続ける
             isSyncing = false
             updateLogin()
             await updateConsent()
@@ -94,6 +99,43 @@ final class ServerSync {
         retry?.cancel()
         do { try await client.logout() } catch { loginError = "ログアウトできませんでした。もう一度お試しください" }
         updateLogin()
+    }
+
+    // MARK: アカウントの削除
+
+    enum AccountDeletion { case done, localDataRemains, failed, loginRequired }
+
+    func deleteAccount(deletingLocalRuns: Bool) async -> AccountDeletion {
+        guard let userID = client.userID, !isDeletingAccount else { return .loginRequired }
+        let declinedKey = declinedKey
+        isDeletingAccount = true
+        defer {
+            isDeletingAccount = false
+            updateLogin()
+            onChange()
+            sync() // 失敗したときは、止めた送信を続ける
+        }
+        // 送信中の記録に、削除した後で「送信済み」の印が付かないよう、先に止める
+        retry?.cancel()
+        syncTask?.cancel()
+        await syncTask?.value
+
+        var result = AccountDeletion.failed
+        for delay in [0, 1, 3] where result == .failed {
+            try? await Task.sleep(for: .seconds(delay))
+            do {
+                try await client.deleteAccount(userID)
+                result = .done
+            } catch APIError.loginRequired {
+                return .loginRequired
+            } catch {}
+        }
+        guard result == .done else { return result }
+        if let declinedKey { UserDefaults.standard.removeObject(forKey: declinedKey) }
+        var deleted: [UUID] = []
+        do { try store.forget(userID, deletingRuns: deletingLocalRuns) { deleted.append($0) } } catch { result = .localDataRemains }
+        onForget(deleted)
+        return result
     }
 
     private func updateLogin() {
