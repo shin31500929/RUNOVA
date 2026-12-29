@@ -75,8 +75,12 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         return URLSession(configuration: configuration)
     }
 
-    static func client(logins: MemoryLogins, _ reply: @escaping Reply) -> APIClient {
-        APIClient(baseURL: URL(string: "http://stub/v1")!, logins: logins, session: session(reply))
+    /// GET /me には、ログイン中の利用者と consent を返す。それ以外は reply に任せる
+    static func client(logins: MemoryLogins, consent: @escaping @Sendable () -> String = { "null" }, _ reply: @escaping Reply) -> APIClient {
+        APIClient(baseURL: URL(string: "http://stub/v1")!, logins: logins, session: session { request in
+            guard request.httpMethod == "GET", request.url!.path.hasSuffix("/me") else { return reply(request) }
+            return (200, #"{"id":"\#(logins.load()!.userID)","display_name":"x","heart_rate_consent":\#(consent())}"#)
+        })
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -93,6 +97,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     }
 }
 
+private let saved = #"{"skipped":[]}"#
 private let valid = Login(userID: UUID(), tokens: Tokens(accessToken: "a", accessTokenExpiresAt: .distantFuture, refreshToken: "r"))
 
 @Test(arguments: [
@@ -105,7 +110,7 @@ private let valid = Login(userID: UUID(), tokens: Tokens(accessToken: "a", acces
     ((409, #"{"code":"stale_revision"}"#), .done, 3, 0),
     ((410, #"{"code":"run_deleted"}"#), .done, 3, 0),
     ((401, #"{"code":"session_revoked"}"#), .loginRequired, 0, 0),
-    ((200, "{}"), .done, 3, 0),
+    ((200, saved), .done, 3, 0),
 ] as [((Int, String)?, SyncOutcome, Int, Int)])
 func responsesAreHandled(reply: (Int, String)?, outcome: SyncOutcome, synced: Int, rejected: Int) async throws {
     let store = try makeStore([run(), run(3600), run(7200)]), logins = MemoryLogins(valid)
@@ -118,14 +123,14 @@ func responsesAreHandled(reply: (Int, String)?, outcome: SyncOutcome, synced: In
 @Test func oneBrokenRunDoesNotBlockOthers() async throws {
     let store = try makeStore([run(), run(3600), run(7200)])
     let broken = store.all()[1].header.id
-    let client = Stub.client(logins: MemoryLogins(valid)) { $0.url!.path.contains(broken.uuidString.lowercased()) ? (500, "{}") : (200, "{}") }
+    let client = Stub.client(logins: MemoryLogins(valid)) { $0.url!.path.contains(broken.uuidString.lowercased()) ? (500, "{}") : (200, saved) }
     #expect(await syncPendingRuns(store: store, client: client) == .retryLater)
     #expect(store.all().map(\.header.id).filter { !store.isSynced($0) } == [broken])
 }
 
 @Test func unfinishedRunIsNotSent() async throws {
     let store = try makeStore([run().dropLast()])
-    let client = Stub.client(logins: MemoryLogins(valid)) { _ in Issue.record("送ってはいけない"); return (200, "{}") }
+    let client = Stub.client(logins: MemoryLogins(valid)) { _ in Issue.record("送ってはいけない"); return (200, saved) }
     #expect(await syncPendingRuns(store: store, client: client) == .done)
 }
 
@@ -148,12 +153,12 @@ private extension Login {
     #expect(store.visible().count == 1)
 
     logins.save(other)
-    let refusing = Stub.client(logins: logins) { _ in Issue.record("別のアカウントへ送ってはいけない"); return (200, "{}") }
+    let refusing = Stub.client(logins: logins) { _ in Issue.record("別のアカウントへ送ってはいけない"); return (200, saved) }
     #expect(await syncPendingRuns(store: store, client: refusing) == .done)
     #expect(store.visible().isEmpty && !store.isSynced(first) && store.owner(of: first) == valid.userID)
 
     logins.save(valid)
-    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in (200, "{}") }) == .done)
+    #expect(await syncPendingRuns(store: store, client: Stub.client(logins: logins) { _ in (200, saved) }) == .done)
     #expect(store.visible().count == 1 && store.isSynced(first))
 }
 
@@ -163,7 +168,7 @@ private extension Login {
     let client = Stub.client(logins: logins) { request in
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a")
         logins.save(other)
-        return (200, "{}")
+        return (200, saved)
     }
     #expect(await syncPendingRuns(store: store, client: client) == .loginRequired)
     #expect(store.all().filter { store.isSynced($0.header.id) }.count == 1 && logins.load() == other)
@@ -179,6 +184,63 @@ private extension Login {
     }
     #expect(await syncPendingRuns(store: store, client: client) == .loginRequired)
     #expect(logins.load() == other && !store.isSynced(store.all()[0].header.id))
+}
+
+// MARK: 心拍数の同意
+
+private func body(_ request: URLRequest) -> [String: Any] {
+    let stream = request.httpBodyStream!
+    stream.open(); defer { stream.close() }
+    var data = Data(), buffer = [UInt8](repeating: 0, count: 65_536)
+    while case let n = stream.read(&buffer, maxLength: buffer.count), n > 0 { data.append(contentsOf: buffer[..<n]) }
+    return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+}
+
+private func consent(_ version: String) -> String { #"{"policy_version":"\#(version)","granted_at":"2026-12-29T01:02:03.456789Z"}"# }
+
+@Test(arguments: [("null", false), (consent("0"), false), (consent(HeartRateConsent.currentPolicy), true)])
+func heartRateIsSentOnlyWithCurrentConsent(consent: String, isSent: Bool) async throws {
+    let store = try makeStore([run()]), id = store.all()[0].header.id
+    let client = Stub.client(logins: MemoryLogins(valid), consent: { consent }) { request in
+        #expect((body(request)["heart_rate"] is NSNull) == !isSent)
+        return (200, saved)
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect((store.serverCopy(of: id)?.heartRateConsent != nil) == isSent)
+}
+
+@Test func oldSyncMarkIsResentWithHeartRate() async throws {
+    let store = try makeStore([run()]), id = store.all()[0].header.id
+    try store.markSynced(id) // 同意画面ができる前の、中身のない印
+    let current = consent(HeartRateConsent.currentPolicy)
+    let client = Stub.client(logins: MemoryLogins(valid), consent: { current }) { request in
+        let sent = body(request)
+        #expect(sent["revision"] as? Int == 2 && !(sent["heart_rate"] is NSNull))
+        return (200, saved)
+    }
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(store.serverCopy(of: id)?.revision == 2)
+}
+
+@Test func revokingStopsSendingEvenWhenOffline() async throws {
+    let store = try makeStore([run()]), current = consent(HeartRateConsent.currentPolicy)
+    let client = Stub.client(logins: MemoryLogins(valid), consent: { current }) { request in
+        if request.httpMethod == "DELETE" { return nil } // 圏外
+        #expect(body(request)["heart_rate"] is NSNull)
+        return (200, saved)
+    }
+    _ = try await client.me()
+    await #expect(throws: APIError.temporary) { try await client.revokeHeartRateConsent(as: valid.userID) }
+    #expect(await client.heartRateConsent(of: valid.userID) == nil)
+    _ = try await client.upload(store.all()[0], as: valid.userID)
+}
+
+@Test func consentIsNotSharedBetweenAccounts() async throws {
+    let current = consent(HeartRateConsent.currentPolicy)
+    let client = Stub.client(logins: MemoryLogins(valid), consent: { current }) { _ in Issue.record("送ってはいけない"); return nil }
+    _ = try await client.me()
+    #expect(await client.heartRateConsent(of: UUID()) == nil)
+    await #expect(throws: APIError.loginRequired) { try await client.grantHeartRateConsent(as: UUID()) }
 }
 
 // MARK: Google ログイン
@@ -225,7 +287,7 @@ private func hash(_ text: String) -> Data { Data(SHA256.hash(data: Data(text.utf
         await #expect(throws: failure) { try await google.credential(from: URL(string: url)!, session: unused) }
     }
     let ok = URL(string: "\(base)?state=\(state)&code=c")!
-    for (reply, failure) in [(nil, GoogleLogin.Failure.temporary), ((503, "{}"), .temporary), ((400, #"{"error":"invalid_grant"}"#), .invalidResponse), ((200, "{}"), .invalidResponse)] as [((Int, String)?, GoogleLogin.Failure)] {
+    for (reply, failure) in [(nil, GoogleLogin.Failure.temporary), ((503, "{}"), .temporary), ((400, #"{"error":"invalid_grant"}"#), .invalidResponse), ((200, saved), .invalidResponse)] as [((Int, String)?, GoogleLogin.Failure)] {
         await #expect(throws: failure) { try await google.credential(from: ok, session: Stub.session { _ in reply }) }
     }
 }
@@ -253,7 +315,7 @@ struct ServerTests {
         let (client, logins) = try await login()
         #expect(try await client.me().displayName == "ランナー")
         #expect(await syncPendingRuns(store: store, client: client) == .done)
-        for run in store.all() { for _ in 0..<2 { try await client.upload(run, as: client.userID!) } } // 計 3 回
+        for run in store.all() { for _ in 0..<2 { _ = try await client.upload(run, as: client.userID!) } } // 計 3 回
         let items = try #require(try await get("runs", logins)["items"] as? [[String: Any]])
         #expect(items.count == 2)
 
@@ -268,6 +330,48 @@ struct ServerTests {
         #expect(gps.map { ($0["elapsed_ms"] as! [Int]) } == local.segments.map { $0.map(\.ms) })
         #expect(gps.map { ($0["lat"] as! [Double]) } == local.segments.map { $0.map(\.lat) })
         #expect(series["heart_rate"] is NSNull)
+    }
+
+    @Test func heartRateFollowsTheConsent() async throws {
+        let store = try makeStore([run(meters: 300), run(3600, meters: 300)]), (client, logins) = try await login()
+        let user = client.userID!, runs = store.all()
+        func sync() async -> SyncOutcome { await syncPendingRuns(store: store, client: client) }
+        func onServer() async throws -> [[Int]?] {
+            var all: [[Int]?] = []
+            for run in runs {
+                let series = try await get("runs/\(run.header.id.uuidString.lowercased())/series", logins)
+                all.append((series["heart_rate"] as? [String: Any])?["bpm"] as? [Int])
+            }
+            return all
+        }
+        let bpm = runs.map { Optional($0.heartRates.map(\.bpm)) }
+
+        #expect(await sync() == .done)
+        #expect(try await onServer() == [nil, nil])
+        try await client.grantHeartRateConsent(as: user) // 送信済みの分も届く
+        for _ in 0..<2 { #expect(await sync() == .done) }
+        #expect(try await onServer() == bpm)
+        #expect(runs.map { store.serverCopy(of: $0.header.id)?.revision } == [2, 2]) // 2 回目は送っていない
+
+        try await client.revokeHeartRateConsent(as: user)
+        #expect(try await onServer() == [nil, nil])
+        #expect(await sync() == .done)
+        #expect(try await onServer() == [nil, nil])
+        #expect(try await client.me().heartRateConsent == nil && store.all()[0].heartRates.count == bpm[0]!.count) // 端末には残る
+
+        // 別の端末で同意し直しても、消えた分を送り直す
+        try await APIClient(baseURL: server!, logins: logins).grantHeartRateConsent(as: user)
+        #expect(await sync() == .done)
+        #expect(try await onServer() == bpm)
+    }
+
+    @Test func lostResponseStillDeliversHeartRate() async throws {
+        let store = try makeStore([run(meters: 300)]), (client, logins) = try await login(), user = client.userID!
+        _ = try await client.upload(store.all()[0], as: user) // 保存されたが、応答が届かず印が付かなかった
+        try await client.grantHeartRateConsent(as: user)
+        #expect(await syncPendingRuns(store: store, client: client) == .retryLater)
+        #expect(await syncPendingRuns(store: store, client: client) == .done)
+        #expect(!(try await get("runs/\(store.all()[0].header.id.uuidString.lowercased())/series", logins)["heart_rate"] is NSNull))
     }
 
     @Test func statsMatchTheServer() async throws {
@@ -297,7 +401,7 @@ struct ServerTests {
         let old = logins.load()!
         logins.save(old.with(accessToken: old.tokens.accessToken, expiresAt: .distantPast))
         await withTaskGroup(of: Void.self) { group in
-            for run in store.all() { group.addTask { do { try await client.upload(run, as: client.userID!) } catch { Issue.record(error) } } }
+            for run in store.all() { group.addTask { do { _ = try await client.upload(run, as: client.userID!) } catch { Issue.record(error) } } }
         }
         #expect(logins.load()?.tokens.refreshToken != old.tokens.refreshToken)
         // 端末の時計では有効でも、サーバーに断られたら交換する

@@ -8,9 +8,9 @@ Watch 単体と iPhone で走行を記録し、Watch の記録を iPhone に集�
 | `RunCore` の `RunAPI` | サーバーへのログインと記録の送信。iPhone だけが使う |
 | `Shared` | 両方のアプリで使う計測処理と目標の入力 |
 | `RUNOVAWatch` | Watch アプリ。ワークアウト、心拍数、iPhone への転送 |
-| `RUNOVA` | iPhone アプリ。計測、履歴、結果、週・月・年の集計（端末内の記録から計算） |
+| `RUNOVA` | iPhone アプリ。計測、履歴、結果、週・月・年の集計（端末内の記録から計算）、心拍数の保存への同意 |
 
-まだないもの: Apple でのログイン、公開サーバー（実機からの送信）、心拍数の送信（同意画面が必要）、両端末での同時計測と統合、iPhone での HealthKit への書き込み、ルートの HealthKit への保存。
+まだないもの: Apple でのログイン、公開サーバー（実機からの送信）、両端末での同時計測と統合、iPhone での HealthKit への書き込み、ルートの HealthKit への保存。
 
 ## テスト
 

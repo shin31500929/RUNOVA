@@ -66,8 +66,8 @@ struct RunUpload: Encodable, Sendable {
     @ExplicitNull var heartRate: HeartRate?
 
     /// includesHeartRate は、サーバーへの保存に同意しているときだけ true にする。
-    init(_ run: RunState, includesHeartRate: Bool) {
-        revision = 1
+    init(_ run: RunState, revision: Int = 1, includesHeartRate: Bool) {
+        self.revision = revision
         primaryDevice = run.header.device
         startedAt = run.header.startedAt
         endedAt = run.endedAt
