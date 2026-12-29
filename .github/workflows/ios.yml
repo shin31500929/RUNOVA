@@ -1,0 +1,16 @@
+name: ios
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [ios/**, .github/workflows/ios.yml]
+permissions:
+  contents: read
+jobs:
+  runcore:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+        working-directory: ios/RunCore

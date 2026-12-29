@@ -1,0 +1,98 @@
+import Foundation
+
+/// 1 行に 1 イベントを追記するファイル。途中で落ちても、書き終えた行までは残る。
+public final class Journal {
+    /// 要件は 5 秒以内の間隔で保存すること
+    static let flushInterval: TimeInterval = 4
+
+    private let handle: FileHandle
+    private var buffer = Data()
+    private var lastFlush: Date
+
+    fileprivate init(url: URL, now: Date) throws {
+        handle = try FileHandle(forUpdating: url)
+        lastFlush = now
+        // 書きかけの最後の行を捨てる
+        let data = try handle.readToEnd() ?? Data()
+        let end = data.lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? 0
+        try handle.truncate(atOffset: UInt64(end))
+        try handle.seekToEnd()
+    }
+
+    public func append(_ event: Event) throws {
+        buffer.append(try JSONEncoder().encode(event))
+        buffer.append(UInt8(ascii: "\n"))
+    }
+
+    public func flushIfNeeded(now: Date = Date()) throws {
+        if abs(now.timeIntervalSince(lastFlush)) >= Self.flushInterval { try flush(now: now) }
+    }
+
+    public func flush(now: Date = Date()) throws {
+        lastFlush = now
+        guard !buffer.isEmpty else { return }
+        let offset = try handle.offset()
+        do {
+            try handle.write(contentsOf: buffer)
+            try handle.synchronize()
+        } catch {
+            // 途中まで書いた分を戻し、次の保存でまとめて書き直す
+            try? handle.truncate(atOffset: offset)
+            _ = try? handle.seekToEnd()
+            throw error
+        }
+        buffer.removeAll(keepingCapacity: true)
+    }
+
+    deinit { try? handle.close() }
+}
+
+public struct RunStore: Sendable {
+    public enum ImportError: Error { case invalidFile }
+    private let directory: URL
+
+    public init(directory: URL) throws {
+        self.directory = directory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    public func url(for id: UUID) -> URL { directory.appending(path: "\(id.uuidString).jsonl") }
+    private func syncedMark(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).synced") }
+
+    public func create(_ header: RunHeader) throws -> Journal {
+        try Data().write(to: url(for: header.id), options: .withoutOverwriting)
+        let journal = try Journal(url: url(for: header.id), now: header.startedAt)
+        try journal.append(.start(header))
+        try journal.flush(now: header.startedAt)
+        return journal
+    }
+
+    public func reopen(_ id: UUID) throws -> Journal { try Journal(url: url(for: id), now: Date()) }
+
+    public func load(_ id: UUID) -> RunState? { Self.read(url(for: id)) }
+
+    /// 新しい順
+    public func all() -> [RunState] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "jsonl" }.compactMap(Self.read)
+            .sorted { $0.header.startedAt > $1.header.startedAt }
+    }
+
+    /// 別の端末から届いた記録を保存する。同じ走行が何度届いても 1 件のままにする。
+    @discardableResult
+    public func importFile(_ source: URL) throws -> UUID {
+        guard let run = Self.read(source), run.isFinished else { throw ImportError.invalidFile }
+        let id = run.header.id
+        if load(id)?.isFinished != true { try Data(contentsOf: source).write(to: url(for: id), options: .atomic) }
+        return id
+    }
+
+    public func markSynced(_ id: UUID) throws { try Data().write(to: syncedMark(id)) }
+    public func isSynced(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: syncedMark(id).path) }
+
+    private static func read(_ url: URL) -> RunState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        return RunState(events: data.split(separator: UInt8(ascii: "\n")).lazy.compactMap { try? decoder.decode(Event.self, from: $0) })
+    }
+}
