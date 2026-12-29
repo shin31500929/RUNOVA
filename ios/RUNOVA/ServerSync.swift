@@ -38,10 +38,15 @@ final class ServerSync {
     /// 送信先が決まっていないビルドでは nil になり、記録は端末にだけ残る。
     static func make(store: RunStore) -> ServerSync? {
         #if DEBUG && targetEnvironment(simulator)
-        // 開発用のサーバー（server/cmd/devapi）は、シミュレーターからだけ届く
+        // シミュレーターは、この Mac の中のサーバーにつなぐ
         return ServerSync(store: store, baseURL: URL(string: "http://127.0.0.1:8080/v1")!)
         #else
-        return nil
+        // Local.xcconfig の API_HOST。暗号化しない HTTP は、同じネットワークの中（.local）にだけ使う
+        // ログインの方法がなければ、ログイン画面から進めなくなるため、送信先もないものとして扱う
+        guard isGoogleAvailable, let host = Bundle.main.object(forInfoDictionaryKey: "APIHost") as? String, !host.isEmpty,
+              let name = URL(string: "https://\(host)")?.host(),
+              let url = URL(string: "\(name.hasSuffix(".local") ? "http" : "https")://\(host)/v1") else { return nil }
+        return ServerSync(store: store, baseURL: url)
         #endif
     }
 
@@ -249,7 +254,7 @@ final class ServerSync {
         }
     }
 
-    #if DEBUG
+    #if DEBUG && targetEnvironment(simulator)
     func developmentLogin(name: String) async {
         await login(provider: "google", idToken: "dev:\(name)", nonce: UUID().uuidString)
     }

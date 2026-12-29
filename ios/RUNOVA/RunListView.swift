@@ -1,4 +1,3 @@
-import AuthenticationServices
 import RunCore
 import SwiftUI
 
@@ -60,7 +59,7 @@ struct RunListView: View {
                 }
             }
             .navigationTitle("履歴")
-            .toolbar { if let sync { AccountMenu(sync: sync, showsProfile: $showsProfile, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
+            .toolbar { if let sync, sync.isLoggedIn { AccountMenu(sync: sync, showsProfile: $showsProfile, showsConsent: $showsConsent, showsAccountDeletion: $showsAccountDeletion) } }
             .navigationDestination(for: UUID.self) { id in
                 if let run = library.runs.first(where: { $0.header.id == id }) {
                     RunDetailView(summary: run, library: library, status: sync?.status(of: run))
@@ -90,39 +89,24 @@ struct RunListView: View {
 }
 
 private struct AccountMenu: View {
-    @Bindable var sync: ServerSync
+    let sync: ServerSync
     @Binding var showsProfile: Bool
     @Binding var showsConsent: Bool
     @Binding var showsAccountDeletion: Bool
-    @Environment(\.webAuthenticationSession) private var webAuthentication
 
     var body: some View {
-        Menu("アカウント", systemImage: sync.isLoggedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle") {
-            if sync.isLoggedIn {
-                Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
-                Button("プロフィール", systemImage: "person") { showsProfile = true }
-                Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
-                Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
-                Divider()
-                Button("アカウントを削除", systemImage: "trash", role: .destructive) { showsAccountDeletion = true }
-            } else {
-                if ServerSync.isGoogleAvailable { Button("Googleでログイン") { Task { await loginWithGoogle() } } }
-                #if DEBUG
-                ForEach(["A", "B"], id: \.self) { name in
-                    Button("開発用ログイン（\(name)）", systemImage: "hammer") { Task { await sync.developmentLogin(name: name) } }
-                }
-                #endif
-            }
+        Menu("アカウント", systemImage: "person.crop.circle") {
+            Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
+            Button("プロフィール", systemImage: "person") { showsProfile = true }
+            Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
+            Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
+            Divider()
+            Button("アカウントを削除", systemImage: "trash", role: .destructive) { showsAccountDeletion = true }
         }
-        .alert("ログイン", isPresented: Binding { sync.loginError != nil } set: { if !$0 { sync.loginError = nil } }) {
+        // ログイン前の失敗は LoginView に出す
+        .alert("ログアウト", isPresented: Binding { sync.isLoggedIn && sync.loginError != nil } set: { if !$0 { sync.loginError = nil } }) {
         } message: {
             Text(sync.loginError ?? "")
-        }
-    }
-
-    private func loginWithGoogle() async {
-        await sync.loginWithGoogle { url, scheme in
-            try await webAuthentication.authenticate(using: url, callback: .customScheme(scheme), additionalHeaderFields: [:])
         }
     }
 }

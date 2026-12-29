@@ -1,6 +1,8 @@
 // 実機で動かすときは、Local.xcconfig（Git には入らない）に DEVELOPMENT_TEAM = <チームID> を書く
 // Google ログインを試すときは、同じファイルに GOOGLE_CLIENT_ID = <iOS用のクライアントID> も書く
+// 実機から Mac のサーバーにつなぐときは、API_HOST = <Macの名前>.local:8080 も書く。空ならログインを出さない
 GOOGLE_CLIENT_ID =
+API_HOST =
 #include? "Local.xcconfig"
 
 APP_BUNDLE_ID = com.shin31500929.runova

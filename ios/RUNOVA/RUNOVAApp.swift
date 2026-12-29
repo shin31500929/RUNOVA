@@ -34,12 +34,21 @@ struct RUNOVAApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                RunListView(library: library, recorder: recorder, sync: sync)
+                RunListView(library: library, recorder: recorder, sync: sync).accessibilityHidden(asksForLogin)
+                // 計測やアカウント削除の画面を閉じないよう、履歴と入れ替えずに重ねる
+                if asksForLogin, let sync { LoginView(sync: sync).transition(.opacity) }
                 if showsSplash {
                     SplashView { withAnimation(.easeOut(duration: 0.25)) { showsSplash = false } }.zIndex(1)
                 }
             }
+            .animation(.easeOut(duration: 0.25), value: asksForLogin)
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { sync?.sync() } }
+    }
+
+    /// 送信先のないビルドでは求めない。走行中に終了してしまった記録は、ログインが切れていても先に再開か保存ができる
+    private var asksForLogin: Bool {
+        guard let sync else { return false }
+        return !sync.isLoggedIn && (recorder.unfinished == nil || recorder.phase != .idle)
     }
 }
