@@ -61,7 +61,11 @@ jobs:
           cd tools/screenshots && xcodegen -q
           xcodebuild test -project Screenshots.xcodeproj -scheme Phone -destination "id=$ID" -derivedDataPath /tmp/dt
       - if: always()
-        run: tail -30 /tmp/api.log
+        run: |
+          tail -5 /tmp/api.log
+          xcrun simctl spawn $ID log show --last 20m --info --predicate 'subsystem == "com.shin31500929.runova"' | tail -20
+          # iOS 26 より前でも起動できるよう、弱いリンクになっているか
+          otool -l /tmp/dd/Build/Products/Debug-iphonesimulator/RUNOVA.app/RUNOVA* | grep -B2 -A3 FoundationModels | head -20
       - if: always()
         run: |
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com

@@ -50,7 +50,7 @@ public enum CoursePlanner {
             for _ in 0..<3 {
                 guard !Task.isCancelled else { return nil }
                 let corners = corners(from: start, lengthM: length, through: place, variant: variant + shape)
-                guard let draft = await connect([start] + corners + [start], road: road), draft.distanceM > 0 else { break }
+                guard let draft = await connect([start] + corners + [start], through: place, road: road), draft.distanceM > 0 else { break }
                 if best.map({ error(draft) < error($0) }) ?? true { best = draft }
                 if error(draft) <= tolerance { return draft }
                 length *= min(2, max(0.5, distanceM / draft.distanceM))
@@ -61,13 +61,14 @@ public enum CoursePlanner {
         return best
     }
 
-    private static func connect(_ points: [Coordinate], road: Road) async -> CourseDraft? {
+    private static func connect(_ points: [Coordinate], through place: Coordinate?, road: Road) async -> CourseDraft? {
         var draft = CourseDraft()
         for point in points {
             guard let leg = draft.add(point, searchesRoad: true) else { continue }
             guard let path = await road(leg.from, point), path.count > 1 else { return nil }
             draft.resolve(leg.id, road: path)
         }
+        draft.trimSpurs(keeping: place)
         return draft
     }
 }

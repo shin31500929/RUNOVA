@@ -1,5 +1,6 @@
 import FoundationModels
 import Foundation
+import os
 
 /// iPhone の中の AI（Apple Intelligence）に、希望の文章から通る場所とルートの名前を決めさせる。
 /// 道と距離は AI に任せず、地図で調べる
@@ -12,14 +13,21 @@ enum CourseAI {
 
     /// 使えない理由。使えるなら nil
     static var problem: String? {
-        guard #available(iOS 26.0, *) else { return "AIを使うには、iOS 26以降が必要です" }
+        #if DEBUG && targetEnvironment(simulator)
+        // AI に対応していない iPhone の画面を確かめる
+        if UserDefaults.standard.bool(forKey: "noAI") { return unsupported }
+        #endif
+        guard #available(iOS 26.0, *) else { return "AIに希望を伝えるには、iOS 26以降が必要です" }
         switch SystemLanguageModel.default.availability {
         case .available: return nil
-        case .unavailable(.appleIntelligenceNotEnabled): return "AIを使うには、設定アプリでApple Intelligenceをオンにしてください"
+        case .unavailable(.appleIntelligenceNotEnabled): return "AIに希望を伝えるには、設定アプリでApple Intelligenceをオンにしてください"
         case .unavailable(.modelNotReady): return "AIを準備しています。しばらくしてからお試しください"
-        case .unavailable: return "このiPhoneはApple Intelligenceに対応していないため、AIを使えません"
+        case .unavailable: return unsupported
         }
     }
+
+    private static let unsupported = "このiPhoneは、AIに希望を伝える機能に対応していません。スタートと長さからルートを作れます"
+    static let log = Logger(subsystem: "com.shin31500929.runova", category: "course-ai")
 
     @available(iOS 26.0, *)
     static func idea(for wish: String) async throws -> Idea {

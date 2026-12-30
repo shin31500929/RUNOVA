@@ -14,17 +14,23 @@ struct CourseMaker {
         var note: String?
     }
 
-    /// 希望の文章を AI に読ませ、場所を地図で探す
-    static func request(for wish: String, distanceM: Double, from start: Coordinate) async throws -> Request {
-        guard #available(iOS 26.0, *) else { throw CancellationError() } // AI を使えないときは呼ばない
-        let idea = try await CourseAI.idea(for: wish)
-        var request = Request(distanceM: distanceM, name: idea.name)
+    /// 希望の文章を AI に読ませ、場所を地図で探す。AI が答えられなければ、長さだけで作る
+    static func request(for wish: String, distanceM: Double, from start: Coordinate) async -> Request {
+        var request = Request(distanceM: distanceM)
+        guard !wish.isEmpty, CourseAI.problem == nil, #available(iOS 26.0, *) else { return request }
+        let idea: CourseAI.Idea
+        do { idea = try await CourseAI.idea(for: wish) } catch {
+            CourseAI.log.error("\(String(describing: error))") // 希望の文章は含まない
+            request.note = "AIが希望を読み取れなかったため、長さだけで作りました"
+            return request
+        }
+        request.name = idea.name
         guard let query = idea.place else { return request }
         let found = await places(matching: query, near: start, within: request.distanceM)
         if let place = found.first(where: { CoursePlanner.canPass($0.at, from: start, distanceM: request.distanceM) }) {
             (request.placeName, request.place) = (place.name, place.at)
         } else {
-            request.note = found.isEmpty ? "近くに「\(query)」が見つからず、距離だけで作りました" : "「\(query)」までは距離が合わず、距離だけで作りました"
+            request.note = found.isEmpty ? "近くに「\(query)」が見つからず、長さだけで作りました" : "「\(query)」までは距離が合わず、長さだけで作りました"
         }
         return request
     }

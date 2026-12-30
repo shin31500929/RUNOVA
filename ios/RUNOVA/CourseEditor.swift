@@ -112,7 +112,7 @@ struct CourseEditor: View {
             conditions
             HStack {
                 if CourseAI.problem == nil {
-                    TextField("AIへの希望（なくてもよい）例: 公園を通る", text: $wish)
+                    TextField("希望（例: 公園を通る）", text: $wish)
                         .textFieldStyle(.roundedBorder)
                         .submitLabel(.go)
                         .focused($isWriting)
@@ -235,24 +235,22 @@ struct CourseEditor: View {
         let distance = min(42_195, max(500, length.distanceM))
         making = Task {
             defer { if !Task.isCancelled { making = nil } }
-            do {
-                if another { variant += 1 } else {
-                    variant = 0
-                    let new = wish.isEmpty || CourseAI.problem != nil ? CourseMaker.Request(distanceM: distance)
-                        : try await CourseMaker.request(for: wish, distanceM: distance, from: start)
-                    guard !Task.isCancelled else { return }
-                    request = new
-                    name = new.name
-                }
-                guard let request else { return }
-                let made = await CourseMaker.course(for: request, from: start, variant: variant)
+            if another {
+                variant += 1
+                request?.distanceM = distance
+            } else {
+                variant = 0
+                let new = await CourseMaker.request(for: wish, distanceM: distance, from: start)
                 guard !Task.isCancelled else { return }
-                guard let made else { return problem = "ルートを作れませんでした。通信を確認するか、距離や場所を変えてお試しください" }
-                draft = made
-                withAnimation { position = .rect(made.path.mapRect) }
-            } catch {
-                if !Task.isCancelled { problem = "AIが希望を読み取れませんでした。言い方を変えてお試しください" }
+                request = new
+                name = new.name
             }
+            guard let request else { return }
+            let made = await CourseMaker.course(for: request, from: start, variant: variant)
+            guard !Task.isCancelled else { return }
+            guard let made else { return problem = "ルートを作れませんでした。通信を確認するか、長さやスタートを変えてお試しください" }
+            draft = made
+            withAnimation { position = .rect(made.path.mapRect) }
         }
     }
 

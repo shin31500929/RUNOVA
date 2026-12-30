@@ -42,7 +42,7 @@ public struct CourseDraft: Equatable, Sendable {
 
     private struct Leg: Equatable {
         let id: UUID
-        let to: Coordinate
+        var to: Coordinate
         var path: [Coordinate]
         var link: Link
     }
@@ -83,6 +83,20 @@ public struct CourseDraft: Equatable, Sendable {
             legs[index].link = .road
         } else {
             legs[index].link = .noRoad
+        }
+    }
+
+    /// 地点に寄るためだけに同じ道を行って戻るところを省き、地点を道の分かれ目に移す。place には寄ったままにする
+    mutating func trimSpurs(keeping place: Coordinate?) {
+        guard legs.count > 1 else { return }
+        for index in legs.indices.dropLast() where legs[index].to != place {
+            let coming = legs[index].path, going = legs[index + 1].path
+            var shared = 0
+            while shared + 1 < min(coming.count, going.count) - 1, coming[coming.count - 2 - shared].distance(to: going[shared + 1]) < 5 { shared += 1 }
+            guard shared > 0 else { continue }
+            legs[index].path.removeLast(shared)
+            legs[index + 1].path.removeFirst(shared)
+            legs[index].to = legs[index].path.last!
         }
     }
 

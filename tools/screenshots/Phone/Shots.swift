@@ -156,5 +156,14 @@ final class Shots: XCTestCase {
         // 別の人には、作ったルートが見えない
         tab("プロフィール"); tap("メニュー"); tap("ログアウト"); Thread.sleep(forTimeInterval: 3)
         tap("開発用（B）"); snap("c24-other-account", wait: 5)
+        app.terminate()
+        app.launchArguments += ["-noAI", "YES"]
+        app.launch(); Thread.sleep(forTimeInterval: 4)
+        tab("走る"); tap("ルートを作る"); snap("d01-no-ai", wait: 8)
+        print("CHECK AIなしで希望の欄: \(app.textFields.firstMatch.exists)")
+        tap("作る"); waitForCourse(); snap("d02-no-ai-made", wait: 3)
+        tap("別の案"); waitForCourse(); snap("d03-no-ai-another", wait: 3)
+        app.navigationBars.buttons["保存"].tap(); Thread.sleep(forTimeInterval: 1); app.alerts.buttons["保存"].tap()
+        snap("d04-no-ai-saved", wait: 4)
     }
 }

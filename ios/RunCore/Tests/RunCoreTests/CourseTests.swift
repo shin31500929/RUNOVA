@@ -107,3 +107,25 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
     #expect(draft.path.allSatisfy { $0.lat <= north(100).lat } && draft.isLoop)
     #expect(await CoursePlanner.loop(from: north(0), distanceM: 3000, through: nil, variant: 0) { _, _ in nil } == nil)
 }
+
+@Test func plannedCourseSkipsDeadEnds() throws {
+    // 北へ 300m の分かれ目から、100m 奥の地点に寄って戻る
+    func made() throws -> CourseDraft {
+        var draft = CourseDraft()
+        draft.add(north(0), searchesRoad: true)
+        let going = draft.add(north(400), searchesRoad: true)
+        draft.resolve(try #require(going).id, road: [north(0), north(300), north(350), north(400)])
+        let east = Coordinate(lat: north(300).lat, lon: 139.71)
+        let coming = draft.add(east, searchesRoad: true)
+        draft.resolve(try #require(coming).id, road: [north(400), north(350), north(300), east])
+        return draft
+    }
+    var draft = try made()
+    let before = draft.distanceM
+    draft.trimSpurs(keeping: nil)
+    #expect(abs(before - draft.distanceM - 200) < 0.1 && draft.points[1] == north(300) && draft.points.count == 3)
+
+    var kept = try made()
+    kept.trimSpurs(keeping: north(400))
+    #expect(kept.distanceM == before && kept.points[1] == north(400))
+}
