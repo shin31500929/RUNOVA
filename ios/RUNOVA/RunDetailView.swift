@@ -115,13 +115,17 @@ private struct RunDetail: View {
     /// 試走で計測の質を確かめるための値。製品版では外す。
     private var diagnostics: some View {
         Section("計測の診断") {
-            if !run.isRouteDeleted {
+            if !run.isRouteDeleted, !run.isRestored {
                 LabeledContent("位置の数", value: "\(run.fixCount)（精度不足 \(run.weakFixCount)）")
                 LabeledContent("最長の欠け", value: "\(run.longestGapMs / 1000)秒")
             }
             LabeledContent("心拍数の数", value: "\(run.heartRates.count)")
             LabeledContent("ケイデンスの数", value: "\(run.cadences.count)")
-            LabeledContent("異常終了からの再開", value: "\(run.recoveries)回")
+            if run.isRestored {
+                LabeledContent("位置の欠けなど", value: "復元した記録にはありません")
+            } else {
+                LabeledContent("異常終了からの再開", value: "\(run.recoveries)回")
+            }
             if let system = run.systemDistanceM { LabeledContent("ヘルスケアの距離", value: "\(Format.km(system)) km") }
             if let first = run.batteries.first, let last = run.batteries.last {
                 LabeledContent("電池", value: "\(Int((first.level * 100).rounded()))% → \(Int((last.level * 100).rounded()))%")

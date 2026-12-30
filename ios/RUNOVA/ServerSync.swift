@@ -6,13 +6,15 @@ import RunAPI
 import RunCore
 import UIKit
 
-/// 端末に残っている記録をサーバーへ送る。圏外なら、つながったときに送り直す。
+/// 端末に残っている記録をサーバーへ送り、端末にない記録をサーバーから戻す。圏外なら、つながったときに送り直す。
 @MainActor @Observable
 final class ServerSync {
     enum Status { case synced, sending, pending, rejected }
 
     private(set) var isLoggedIn = false
     private(set) var isSyncing = false
+    /// サーバーから戻している途中なら、戻した件数
+    private(set) var restoredCount: Int?
     var loginError: String?
     /// まだ確かめていなければ外側が nil、同意がなければ内側が nil
     private(set) var heartRateConsent: HeartRateConsent??
@@ -81,13 +83,21 @@ final class ServerSync {
         isSyncing = true
         syncTask = Task {
             // 走り終えてすぐ画面を閉じても、送り終えるまでの時間をもらう
-            let background = UIApplication.shared.beginBackgroundTask()
+            // 記録を戻すのは長くかかることがある。もらった時間が尽きたら中断し、次に開いたときに続ける
+            let background = UIApplication.shared.beginBackgroundTask { [weak self] in
+                MainActor.assumeIsolated { self?.syncTask?.cancel() }
+            }
             var outcome: SyncOutcome
             repeat {
                 needsAnotherPass = false
                 outcome = await syncPendingRuns(store: store, client: client)
+                if outcome != .loginRequired, !Task.isCancelled {
+                    let restoration = await restoreRuns(store: store, client: client) { [weak self] in await self?.didRestore($0) }
+                    if restoration != .done { outcome = restoration }
+                }
             } while needsAnotherPass && outcome != .retryLater && !isDeletingAccount // 途中でアカウントが切り替わったら、新しい方で続ける
             isSyncing = false
+            restoredCount = nil
             updateLogin()
             await updateConsent()
             await updateDefaultPace()
@@ -96,6 +106,12 @@ final class ServerSync {
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
             UIApplication.shared.endBackgroundTask(background)
         }
+    }
+
+    /// 多くても待たせないよう、戻した分から履歴に出す
+    private func didRestore(_ count: Int) {
+        restoredCount = count
+        if count == 1 || count % 20 == 0 { onChange() }
     }
 
     private func scheduleRetry() {

@@ -26,6 +26,12 @@ struct RunListView: View {
                 if library.importFailed {
                     Label("Watchから届いた記録を読み込めませんでした", systemImage: "exclamationmark.triangle")
                 }
+                if let count = sync?.restoredCount {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(count == 0 ? "サーバーから記録を復元しています" : "サーバーから記録を復元しています（\(count)件）").monospacedDigit()
+                    }
+                }
                 if asksForConsent {
                     Section {
                         Button { showsConsent = true } label: {
@@ -53,7 +59,7 @@ struct RunListView: View {
             .overlay {
                 if !library.isLoaded {
                     ProgressView()
-                } else if library.runs.isEmpty, recorder.unfinished == nil {
+                } else if library.runs.isEmpty, recorder.unfinished == nil, sync?.restoredCount == nil {
                     ContentUnavailableView("まだ記録がありません", systemImage: "figure.run",
                                            description: Text("Watchで走った記録も、ここに届きます"))
                 }
@@ -96,7 +102,7 @@ private struct AccountMenu: View {
 
     var body: some View {
         Menu {
-            Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
+            Button("今すぐ同期", systemImage: "arrow.triangle.2.circlepath") { sync.sync() }
             Button("プロフィール", systemImage: "person") { showsProfile = true }
             Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
             Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }

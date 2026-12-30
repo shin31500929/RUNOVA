@@ -66,6 +66,21 @@ public struct Fix: Codable, Hashable, Sendable {
 public struct RouteSummary: Codable, Hashable, Sendable {
     public let distanceM: Double
     public let splits: [Split]
+
+    public init(distanceM: Double, splits: [Split]) { (self.distanceM, self.splits) = (distanceM, splits) }
+}
+
+/// サーバーから戻した記録の結果。一時停止の位置などはサーバーにないため、端末で計算し直さずにこの値を使う
+public struct RestoredResult: Codable, Hashable, Sendable {
+    public let distanceM: Double
+    public let movingMs: Int
+    public let splits: [Split]
+    /// GPS ログを消すときに空にする
+    public internal(set) var segments: [[Fix]]
+
+    public init(distanceM: Double, movingMs: Int, splits: [Split], segments: [[Fix]]) {
+        (self.distanceM, self.movingMs, self.splits, self.segments) = (distanceM, movingMs, splits, segments)
+    }
 }
 
 /// 走行中に起きたこと。端末にはこの列を保存し、距離やスコアはここから計算する。一覧用の控え（RunSummary）も、ここから作り直せる。
@@ -85,10 +100,12 @@ public enum Event: Codable, Hashable, Sendable {
     case end(ms: Int)
     /// GPS ログを消した記録で、位置の代わりに残す結果
     case routeDeleted(RouteSummary)
+    /// サーバーから戻した記録で、位置の列の代わりに置く結果
+    case restored(RestoredResult)
 
     var ms: Int {
         switch self {
-        case .start, .routeDeleted: 0
+        case .start, .routeDeleted, .restored: 0
         case .fix(let fix): fix.ms
         case .heartRate(let ms, _), .cadence(let ms, _), .systemDistance(let ms, _), .battery(let ms, _),
              .pause(let ms), .resume(let ms), .recovered(let ms), .end(let ms): ms
