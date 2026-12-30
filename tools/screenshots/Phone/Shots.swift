@@ -86,16 +86,26 @@ final class Shots: XCTestCase {
         print("CHECK 最初のタップで開いた: \(opened)")
         if !opened { snap("zz-not-opened"); tap("ルートを作る") }
         snap("c02-editor-empty", wait: 25)
-        tapMap(0.5, 0.45); snap("c03-start")
-        tapMap(0.75, 0.3); snap("c04-one-leg", wait: 9)
-        tapMap(0.3, 0.25); snap("c05-two-legs", wait: 4)
-        tap("道に沿う"); tapMap(0.2, 0.5); snap("c06-straight")
-        tap("1つ戻す"); snap("c07-undo")
+        let field0 = app.textFields.firstMatch
+        print("CHECK AIを使える: \(field0.exists)")
+        func waitForCourse() { _ = app.staticTexts["ルートを考えています"].waitForExistence(timeout: 3); for _ in 0..<90 where app.staticTexts["ルートを考えています"].exists { Thread.sleep(forTimeInterval: 1) } }
+        if field0.exists {
+            for (n, wish) in ["日比谷公園を通って5km", "川沿いを30分", "軽めに走りたい"].enumerated() {
+                field0.tap(); field0.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + wish)
+                if n == 0 { snap("c03-typing") }
+                tap("作る"); waitForCourse(); snap("c04-ai-\(n)", wait: 3)
+            }
+        } else {
+            tap("距離で作る"); snap("c03-making", wait: 0.3); waitForCourse(); snap("c04-made", wait: 3)
+        }
+        tap("別の案"); waitForCourse(); snap("c05-another", wait: 3)
+        tap("1つ戻す"); snap("c06-undo")
+        tap("道に沿う"); tapMap(0.3, 0.2); snap("c07-straight")
         tap("道に沿う"); tap("スタートへ戻る"); snap("c08-loop", wait: 12)
-        tap("キャンセル"); snap("c09-discard"); app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.93)).tap(); Thread.sleep(forTimeInterval: 1)
+        tap("キャンセル"); snap("c09-discard"); app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.96)).tap(); Thread.sleep(forTimeInterval: 1)
         app.navigationBars.buttons["保存"].tap(); snap("c10-name")
         let field = app.alerts.textFields.firstMatch
-        if field.waitForExistence(timeout: 5) { field.typeText("朝のコース") }
+        if field.waitForExistence(timeout: 5) { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "朝のコース") }
         app.alerts.buttons["保存"].tap()
         snap("c11-selected", wait: 5)
         app.descendants(matching: .any).matching(NSPredicate(format: "elementType == 9 AND label CONTAINS '朝のコース'")).firstMatch.tap()

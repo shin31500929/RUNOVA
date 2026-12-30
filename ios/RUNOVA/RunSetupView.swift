@@ -30,7 +30,7 @@ struct RunSetupView: View {
                     }
                     .disabled(recorder.phase != .idle)
                 }
-                CourseSection(courses: courses) { isCreatingCourse = true }
+                CourseSection(courses: courses, goal: goal) { isCreatingCourse = true }
                 Section("目標") { GoalPicker(goal: $goal) }
                 Section {
                     Button {
@@ -55,7 +55,7 @@ struct RunSetupView: View {
             .navigationTitle("走る")
         }
         // Section に付けると行ごとに重なるため、画面全体に付ける
-        .fullScreenCover(isPresented: $isCreatingCourse) { CourseEditor(courses: courses) }
+        .fullScreenCover(isPresented: $isCreatingCourse) { CourseEditor(courses: courses, goal: goal) }
         // タブを開いたままログインやプロフィールで変わったとき。ほかの項目は選んだまま残す
         .onChange(of: defaultPaceS) { goal.paceS = GoalPicker.initialGoal(defaultPaceS: defaultPaceS).paceS }
         // ルートを選んだら、その距離を目標にする。後から変えてもよい

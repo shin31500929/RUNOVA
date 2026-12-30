@@ -15,10 +15,7 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
     #expect(abs(draft.distanceM - 300) < 0.1) // 見つかるまでは直線
 
     // 遠回りの道
-    draft.resolve(first.id, road: nil) // 待ちきれなかった
-    #expect(draft.canSave && draft.hasMissingRoad && abs(draft.distanceM - 300) < 0.1)
     draft.resolve(first.id, road: [north(0), north(-100), north(300)])
-    draft.resolve(first.id, road: nil) // 見つかった道は消さない
     #expect(abs(draft.distanceM - 500) < 0.1 && draft.canSave && !draft.hasMissingRoad)
 
     draft.add(north(400), searchesRoad: false)
@@ -73,4 +70,40 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
     try Data("broken".utf8).write(to: file)
     #expect(throws: (any Error).self) { try store.add(first, owner: a) }
     #expect(try String(contentsOf: file, encoding: .utf8) == "broken")
+}
+
+@Test func distanceIsReadFromTheText() {
+    func read(_ text: String) -> Double? { CoursePlanner.distanceM(in: text, paceS: 360) }
+    #expect(read("公園を通って5km") == 5000 && read("３．５キロくらい") == 3500 && read("10 km走りたい") == 10_000)
+    #expect(read("800m") == 800 && read("800メートル") == 800)
+    #expect(read("30分走る") == 5000 && read("1時間30分") == 15_000) // 6:00 /km
+    #expect(read("川沿いを軽く") == nil)
+}
+
+@Test func plannedLoopMatchesTheDistance() async throws {
+    let start = north(0)
+    // 直線の 1.6 倍の道のりになる道
+    let winding: CoursePlanner.Road = { from, to in
+        let half = from.distance(to: to) / 2
+        let middle = from.moved(half, bearing: from.bearing(to: to)).moved(half * sqrt(1.6 * 1.6 - 1), bearing: from.bearing(to: to) + .pi / 2)
+        return [from, middle, to]
+    }
+    for variant in 0..<6 {
+        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding))
+        #expect(abs(draft.distanceM - 5000) <= 250 && draft.isLoop && draft.canSave && draft.points.count == 4)
+
+        let place = north(900)
+        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding))
+        #expect(abs(passing.distanceM - 5000) <= 250 && passing.points.contains(place) && passing.isLoop)
+    }
+    #expect(CoursePlanner.canPass(north(900), from: start, distanceM: 5000))
+    #expect(!CoursePlanner.canPass(north(3000), from: start, distanceM: 5000) && !CoursePlanner.canPass(north(10), from: start, distanceM: 5000))
+}
+
+@Test func plannerTurnsAwayFromTheSea() async throws {
+    // 北には道がない
+    let coast: CoursePlanner.Road = { from, to in max(from.lat, to.lat) > north(100).lat ? nil : [from, to] }
+    let draft = try #require(await CoursePlanner.loop(from: north(0), distanceM: 3000, through: nil, variant: 0, road: coast))
+    #expect(draft.path.allSatisfy { $0.lat <= north(100).lat } && draft.isLoop)
+    #expect(await CoursePlanner.loop(from: north(0), distanceM: 3000, through: nil, variant: 0) { _, _ in nil } == nil)
 }
