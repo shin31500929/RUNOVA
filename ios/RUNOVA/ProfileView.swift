@@ -1,8 +1,9 @@
+import PhotosUI
 import RunAPI
 import RunCore
 import SwiftUI
 
-/// 表示名とデフォルトの目標ペースの編集
+/// 画像、表示名、デフォルトの目標ペースの編集
 struct ProfileView: View {
     let sync: ServerSync
     @Environment(\.dismiss) private var dismiss
@@ -11,8 +12,17 @@ struct ProfileView: View {
     @State private var name = ""
     @State private var usesPace = false
     @State private var paceS = 360
+    @State private var picked: PhotosPickerItem?
+    @State private var newAvatar = NewAvatar.unchanged
+    @State private var isPreparingAvatar = false
     @State private var isWorking = false
     @State private var error: String?
+
+    /// 「保存」を押すまでは送らない
+    private enum NewAvatar {
+        case unchanged, removed
+        case chosen(jpeg: Data, image: UIImage)
+    }
 
     var body: some View {
         NavigationStack {
@@ -35,12 +45,31 @@ struct ProfileView: View {
                 }
             }
         }
-        .interactiveDismissDisabled(isWorking || edited != original)
+        .interactiveDismissDisabled(isWorking || isPreparingAvatar || edited != original || changesAvatar)
         .task { await load() }
+        .task(id: picked) { await prepareAvatar() }
         .onChange(of: sync.isLoggedIn) { if !sync.isLoggedIn { dismiss() } }
     }
 
     @ViewBuilder private var fields: some View {
+        Section {
+            AvatarView(image: shownAvatar, size: 96)
+                .overlay { if isPreparingAvatar { ProgressView() } }
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(shownAvatar == nil ? "プロフィール画像は未設定" : "プロフィール画像")
+            PhotosPicker(selection: $picked, matching: .images) { Label("写真を選ぶ", systemImage: "photo") }
+            if shownAvatar != nil {
+                Button("画像を削除", systemImage: "trash", role: .destructive) {
+                    picked = nil
+                    newAvatar = sync.avatar == nil ? .unchanged : .removed
+                }
+            }
+        } header: {
+            Text("プロフィール画像")
+        } footer: {
+            Text("写真の中央を丸く切り抜いて使います。")
+        }
+        .disabled(isPreparingAvatar)
         Section {
             TextField("表示名", text: $name).textContentType(.nickname).submitLabel(.done)
         } header: {
@@ -60,7 +89,36 @@ struct ProfileView: View {
         original.map { _ in Profile(displayName: Profile.trimmed(name), defaultTargetPaceS: usesPace ? paceS : nil) }
     }
 
-    private var canSave: Bool { edited != nil && edited != original && Profile.isValid(displayName: name) }
+    private var shownAvatar: UIImage? {
+        switch newAvatar {
+        case .unchanged: sync.avatar
+        case .removed: nil
+        case .chosen(_, let image): image
+        }
+    }
+
+    private var changesAvatar: Bool { if case .unchanged = newAvatar { false } else { true } }
+
+    private var canSave: Bool {
+        edited != nil && (edited != original || changesAvatar) && !isPreparingAvatar && Profile.isValid(displayName: name)
+    }
+
+    /// 選んだ写真を、送れる大きさにする
+    private func prepareAvatar() async {
+        guard let picked else { return }
+        isPreparingAvatar = true
+        error = nil
+        let data = try? await picked.loadTransferable(type: Data.self)
+        let jpeg = await Task.detached { data.flatMap(AvatarImage.jpeg) }.value
+        isPreparingAvatar = false
+        guard !Task.isCancelled else { return }
+        if let jpeg, let image = UIImage(data: jpeg) {
+            newAvatar = .chosen(jpeg: jpeg, image: image)
+        } else {
+            error = "写真を読み込めませんでした。別の写真でお試しください"
+        }
+        self.picked = nil // 同じ写真をもう一度選べるようにする
+    }
 
     private func load() async {
         await perform("プロフィールを読み込めませんでした。通信を確認してください") {
@@ -76,6 +134,12 @@ struct ProfileView: View {
         guard let original, let edited else { return }
         await perform("保存できませんでした。通信を確認して、もう一度お試しください") {
             try await sync.updateProfile(from: original, to: edited)
+            self.original = edited // 画像だけ失敗したとき、残りだけを送り直す
+            switch newAvatar {
+            case .unchanged: break
+            case .removed: try await sync.setAvatar(nil)
+            case .chosen(let jpeg, _): try await sync.setAvatar(jpeg)
+            }
             dismiss()
         }
     }

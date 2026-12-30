@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import RunAPI
 @testable import RunCore
 
@@ -69,6 +71,79 @@ private func makeStore(_ runs: [[Event]]) throws -> RunStore {
     #expect(try body("花子", 330) == ["default_target_pace_s": 330])
     #expect(try body("花子", nil) == ["default_target_pace_s": NSNull()])
     #expect(Profile.isValid(displayName: " a ") && !Profile.isValid(displayName: " \n") && !Profile.isValid(displayName: String(repeating: "あ", count: 51)))
+}
+
+// MARK: プロフィール画像
+
+/// 左から赤、緑、青の 3 等分の画像。撮影場所も付ける
+private func photo(width: Int, height: Int, orientation: Int = 1) throws -> Data {
+    let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    for i in 0..<3 {
+        context.setFillColor(red: i == 0 ? 1 : 0, green: i == 1 ? 1 : 0, blue: i == 2 ? 1 : 0, alpha: 1)
+        context.fill(CGRect(x: width * i / 3, y: 0, width: width / 3 + 1, height: height))
+    }
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), [
+        kCGImagePropertyOrientation: orientation,
+        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.68, kCGImagePropertyGPSLatitudeRef: "N"],
+    ] as CFDictionary)
+    #expect(CGImageDestinationFinalize(destination))
+    return data as Data
+}
+
+private func properties(_ data: Data) throws -> [CFString: Any] {
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+}
+
+/// 0〜1 の位置の色（上が y = 0）
+private func color(_ data: Data, x: Double, y: Double) throws -> [Int] {
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let pixel = try #require(image.cropping(to: CGRect(x: Int(x * Double(image.width)), y: Int(y * Double(image.height)), width: 1, height: 1)))
+    var rgba = [UInt8](repeating: 0, count: 4)
+    let context = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    return rgba.prefix(3).map { $0 > 127 ? 1 : 0 }
+}
+
+@Test func avatarIsASmallSquareWithoutLocation() throws {
+    let wide = try photo(width: 3000, height: 1000)
+    #expect(try properties(wide)[kCGImagePropertyGPSDictionary] != nil)
+    for source in [wide, try photo(width: 90, height: 30)] { // 小さな写真は拡大する
+        let avatar = try #require(AvatarImage.jpeg(from: source)), values = try properties(avatar)
+        #expect(values[kCGImagePropertyPixelWidth] as? Int == 512 && values[kCGImagePropertyPixelHeight] as? Int == 512)
+        #expect(values[kCGImagePropertyGPSDictionary] == nil && avatar.count < 1_000_000)
+        for x in [0.1, 0.5, 0.9] { #expect(try color(avatar, x: x, y: 0.5) == [0, 1, 0]) } // 中央だけが残る
+    }
+    // 横倒しで保存された写真も、正しい向きになる
+    let turned = try #require(AvatarImage.jpeg(from: photo(width: 600, height: 600, orientation: 6)))
+    #expect(try color(turned, x: 0.5, y: 0.1) == [1, 0, 0] && color(turned, x: 0.5, y: 0.9) == [0, 0, 1])
+    #expect(AvatarImage.jpeg(from: Data("x".utf8)) == nil)
+}
+
+@Test func avatarIsSentAsJPEG() async throws {
+    let user = valid.userID
+    let client = Stub.client(logins: MemoryLogins(valid)) { request in
+        guard request.url!.path.hasSuffix("/me/avatar") else { return nil }
+        switch request.httpMethod {
+        case "PUT" where request.value(forHTTPHeaderField: "Content-Type") == "image/jpeg":
+            return (200, #"{"id":"\#(user)","display_name":"x","avatar_url":"/v1/me/avatar?v=1"}"#)
+        case "DELETE": return (204, "")
+        default: return (400, #"{"code":"invalid_request"}"#)
+        }
+    }
+    #expect(await client.avatarVersion(of: user) == nil) // まだ確かめていない
+    _ = try await client.me()
+    #expect(await client.avatarVersion(of: user) == .some(nil))
+    try await client.setAvatar(Data([1]), as: user)
+    #expect(await client.avatarVersion(of: user) == .some("/v1/me/avatar?v=1"))
+    #expect(await client.avatarVersion(of: UUID()) == nil)
+    try await client.setAvatar(nil, as: user)
+    #expect(await client.avatarVersion(of: user) == .some(nil))
 }
 
 // MARK: 失敗したときの扱い
@@ -497,6 +572,18 @@ struct ServerTests {
         await #expect(throws: APIError.rejected(code: "invalid_request")) {
             try await client.updateProfile(from: me.profile, to: Profile(displayName: long + "a", defaultTargetPaceS: nil), as: me.id)
         }
+    }
+
+    @Test func avatarIsSavedOnTheServer() async throws {
+        let (client, _) = try await login(), user = client.userID!
+        let jpeg = try #require(AvatarImage.jpeg(from: photo(width: 800, height: 600)))
+        try await client.setAvatar(jpeg, as: user)
+        let version = await client.avatarVersion(of: user)
+        #expect(try await client.avatar(as: user) == jpeg)
+        #expect(try await client.me().avatarUrl == version ?? nil && version != .some(nil))
+        try await client.setAvatar(nil, as: user)
+        #expect(try await client.me().avatarUrl == nil)
+        await #expect(throws: APIError.rejected(code: "not_found")) { try await client.avatar(as: user) }
     }
 
     @Test func lostResponseStillDeliversHeartRate() async throws {
