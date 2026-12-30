@@ -19,6 +19,8 @@ final class ServerSync {
     private(set) var declinedHeartRateConsent = false
     /// 走るときの目標ペースの初期値。圏外でも使えるよう、端末にも控える
     private(set) var defaultTargetPaceS: Int? { didSet { if defaultTargetPaceS != oldValue { onDefaultPaceChange(defaultTargetPaceS) } } }
+    /// プロフィール画像。設定していないか、まだ取得できていなければ nil
+    private(set) var avatar: UIImage?
     @ObservationIgnored var onDefaultPaceChange: (Int?) -> Void = { _ in }
     /// 履歴に出す記録が変わったときに呼ぶ
     @ObservationIgnored var onChange: () -> Void = {}
@@ -89,6 +91,7 @@ final class ServerSync {
             updateLogin()
             await updateConsent()
             await updateDefaultPace()
+            Task { await updateAvatar() } // 画像の取得を待たずに、送信の結果を出す
             onChange()
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
             UIApplication.shared.endBackgroundTask(background)
@@ -142,6 +145,7 @@ final class ServerSync {
         guard result == .done else { return result }
         if let declinedKey { UserDefaults.standard.removeObject(forKey: declinedKey) }
         UserDefaults.standard.removeObject(forKey: Self.paceKey(userID))
+        AvatarCache(userID: userID).remove()
         var deleted: [UUID] = []
         do { try store.forget(userID, deletingRuns: deletingLocalRuns) { deleted.append($0) } } catch { result = .localDataRemains }
         onForget(deleted)
@@ -153,6 +157,7 @@ final class ServerSync {
         if client.userID != consentUser {
             consentUser = client.userID
             heartRateConsent = nil
+            avatar = client.userID.flatMap { AvatarCache(userID: $0).image }
         }
         defaultTargetPaceS = client.userID.flatMap { UserDefaults.standard.object(forKey: Self.paceKey($0)) as? Int }
         declinedHeartRateConsent = declinedKey.map(UserDefaults.standard.bool) ?? false
@@ -174,6 +179,35 @@ final class ServerSync {
         guard let userID = client.userID, let profile = await client.profile(of: userID), userID == client.userID else { return }
         UserDefaults.standard.set(profile.defaultTargetPaceS, forKey: Self.paceKey(userID))
         updateLogin()
+    }
+
+    // MARK: プロフィール画像
+
+    /// jpeg が nil なら画像を消す
+    func setAvatar(_ jpeg: Data?) async throws {
+        try await changeAccount { client, userID in
+            try await client.setAvatar(jpeg, as: userID)
+            guard userID == client.userID, let version = await client.avatarVersion(of: userID) else { return }
+            // 送った画像をそのまま使い、取り直さない
+            if let jpeg, let version { try? AvatarCache(userID: userID).save(jpeg, version: version) }
+            avatar = jpeg.flatMap { UIImage(data: $0) }
+        }
+    }
+
+    /// サーバーの画像が、控えと違うときだけ取り直す。失敗しても、次に送信するときにまた試す
+    private func updateAvatar() async {
+        guard let userID = client.userID, let known = await client.avatarVersion(of: userID), userID == client.userID else { return }
+        let cache = AvatarCache(userID: userID)
+        guard let version = known else {
+            cache.remove()
+            avatar = nil
+            return
+        }
+        guard cache.version != version, let data = try? await client.avatar(as: userID), let image = UIImage(data: data) else { return }
+        // 取得している間に、画像かアカウントが変わっていたら使わない
+        guard await client.avatarVersion(of: userID) == .some(version), userID == client.userID else { return }
+        try? cache.save(data, version: version)
+        avatar = image
     }
 
     // MARK: 心拍数の同意
@@ -211,6 +245,7 @@ final class ServerSync {
         }
         await updateConsent()
         await updateDefaultPace()
+        Task { await updateAvatar() }
         return result
     }
 

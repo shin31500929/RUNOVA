@@ -95,13 +95,19 @@ private struct AccountMenu: View {
     @Binding var showsAccountDeletion: Bool
 
     var body: some View {
-        Menu("アカウント", systemImage: "person.crop.circle") {
+        Menu {
             Button("今すぐ送信", systemImage: "arrow.up") { sync.sync() }
             Button("プロフィール", systemImage: "person") { showsProfile = true }
             Button("心拍数の保存", systemImage: "heart") { showsConsent = true }
             Button("ログアウト", systemImage: "rectangle.portrait.and.arrow.right") { Task { await sync.logout() } }
             Divider()
             Button("アカウントを削除", systemImage: "trash", role: .destructive) { showsAccountDeletion = true }
+        } label: {
+            if let avatar = sync.avatar {
+                AvatarView(image: avatar, size: 30).accessibilityLabel("アカウント")
+            } else {
+                Label("アカウント", systemImage: "person.crop.circle")
+            }
         }
         // ログイン前の失敗は LoginView に出す
         .alert("ログアウト", isPresented: Binding { sync.isLoggedIn && sync.loginError != nil } set: { if !$0 { sync.loginError = nil } }) {

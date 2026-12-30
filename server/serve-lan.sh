@@ -14,6 +14,8 @@ if ! docker compose exec -T db psql -U postgres -lqt | cut -d'|' -f1 | grep -qw 
   docker compose exec -T db createdb -U postgres runova
   docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/schema.sql
 fi
+# 前の版で作った DB にも、記録を残したまま新しい表を足す
+docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/upgrade.sql
 
 # go run は毎回ちがう場所に作られ、ファイアウォールの許可を聞かれ続けるため、決まった場所に作る
 bin="$HOME/Library/Caches/runova/runova-api"

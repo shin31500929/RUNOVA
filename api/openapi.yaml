@@ -144,10 +144,22 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
   /me/avatar:
+    get:
+      tags: [me]
+      operationId: getAvatar
+      summary: 自分のプロフィール画像を取得する
+      responses:
+        '200':
+          description: 画像
+          content:
+            image/jpeg: {}
+            image/png: {}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [me]
       operationId: putAvatar
-      summary: プロフィール画像を設定する。2 MB まで
+      summary: プロフィール画像を設定する。2 MB、縦横 4096 ピクセルまで
       requestBody:
         required: true
         content:
@@ -163,7 +175,7 @@ paths:
     delete:
       tags: [me]
       operationId: deleteAvatar
-      summary: プロフィール画像を消す
+      summary: プロフィール画像を消す。画像がなくても 204 を返す
       responses:
         '204': { description: 完了 }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -335,7 +347,7 @@ components:
       description: 認証できない（invalid_token, invalid_id_token, session_revoked）
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     NotFound:
-      description: 存在しないか、自分の記録ではない（not_found）
+      description: 存在しないか、自分のものではない（not_found）
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     Conflict:
       description: 保存済みの状態と衝突（stale_revision, run_id_unavailable, identity_in_use）
@@ -413,7 +425,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         display_name: { $ref: '#/components/schemas/DisplayName' }
-        avatar_url: { type: [string, 'null'], format: uri }
+        avatar_url: { type: [string, 'null'], format: uri-reference, description: 'サーバー内のパス。取得には GET /me/avatar と同じ認証が必要。画像を変えるたびに変わる。画像がなければ null' }
         default_target_pace_s: { type: [integer, 'null'] }
         identities: { type: array, items: { type: string, enum: [google, apple] } }
         heart_rate_consent:

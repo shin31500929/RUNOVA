@@ -9,6 +9,7 @@
 | POST /v1/auth/logout | ログアウト |
 | GET /v1/me | 自分の情報 |
 | PATCH /v1/me | プロフィールの変更 |
+| GET・PUT・DELETE /v1/me/avatar | プロフィール画像の取得・設定・削除（画像は DB に保存） |
 | POST /v1/me/deletion | アカウントと全データの削除（Apple 側の連携解除は未実装） |
 | PUT /v1/runs/{run_id} | 走行の保存・更新 |
 | GET /v1/runs | 履歴の一覧 |
@@ -32,7 +33,11 @@ docker compose exec db createdb -U postgres runova
 docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/schema.sql
 ```
 
-`db/schema.sql` が変わったら、`docker compose exec db dropdb -U postgres runova` で開発用のデータごと消し、作り直してください。
+`db/schema.sql` が変わったら、次のコマンドで、データを残したまま今の形にそろえます（`serve-lan.sh` は起動のたびに自動で行います）。表を変えるときは、`db/upgrade.sql` にも同じ変更を書いてください。
+
+```bash
+docker compose exec -T db psql -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/upgrade.sql
+```
 
 `server` フォルダで起動します。
 
