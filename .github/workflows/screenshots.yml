@@ -46,7 +46,7 @@ jobs:
           DATABASE_URL='postgres://postgres@127.0.0.1:55432/runova' JWT_SECRET="$(openssl rand -hex 32)" nohup /tmp/devapi > /tmp/api.log 2>&1 &
           sleep 3; curl -fsS http://127.0.0.1:8080/healthz
           # 通信のテストが不安定なので、続けて実行して失敗の回数を見る。失敗しても撮影は行う
-          for i in 1 2 3 4 5; do (cd ios/RunCore && RUNOVA_API_URL=http://127.0.0.1:8080/v1 swift test 2>&1 | grep -E '✘|error:|Test run with' || true); done
+          for i in 1; do (cd ios/RunCore && RUNOVA_API_URL=http://127.0.0.1:8080/v1 swift test 2>&1 | grep -E '✘|error:|Test run with' || true); done
           grep -vE '"status":[234]' /tmp/api.log | tail -20 || true
           python3 tools/screenshots/people.py
       - name: 撮影

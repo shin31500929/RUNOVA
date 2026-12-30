@@ -156,10 +156,9 @@ struct CourseEditor: View {
 
     private var panel: some View {
         VStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(Format.km(draft.distanceM)).font(.system(.largeTitle, design: .rounded, weight: .bold).monospacedDigit())
-                Text("km").foregroundStyle(.secondary)
-                if draft.isSearching { ProgressView().padding(.leading, 8) }
+            HStack {
+                Distance(meters: draft.distanceM, size: .largeTitle)
+                if draft.isSearching { ProgressView() }
                 Spacer()
                 Toggle("道に沿う", isOn: $followsRoads).toggleStyle(.button).buttonBorderShape(.capsule)
             }

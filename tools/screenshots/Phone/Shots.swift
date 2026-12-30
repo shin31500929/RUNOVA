@@ -33,7 +33,7 @@ final class Shots: XCTestCase {
     /// ヘルスケアの許可。位置情報は先に許可してある
     func allow() {
         let sheet = XCUIApplication(bundleIdentifier: "com.apple.HealthPrivacyService")
-        let all = sheet.staticTexts["すべてオンにする"]
+        let all = sheet.staticTexts.matching(NSPredicate(format: "label IN {'すべてオンにする', 'Turn On All'}")).firstMatch
         if all.waitForExistence(timeout: 15) {
             all.tap()
             Thread.sleep(forTimeInterval: 2)
@@ -74,6 +74,8 @@ final class Shots: XCTestCase {
     }
 
     func test() throws {
+        // シミュレーターの言語の設定が効かないことがある
+        app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         app.launch()
         Thread.sleep(forTimeInterval: 2)
         tap("開発用（A）")
