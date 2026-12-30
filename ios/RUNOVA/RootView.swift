@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     let library: RunLibrary
     let recorder: RunRecorder
+    let courses: CourseLibrary
     let sync: ServerSync?
     let social: Social?
     @State private var tab = AppTab.run
@@ -15,11 +16,11 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("タイムライン", systemImage: "house", value: AppTab.timeline) { TimelineTab(social: social) }
-            Tab("走る", systemImage: "figure.run", value: AppTab.run) { RunSetupView(recorder: recorder, defaultPaceS: sync?.defaultTargetPaceS, isReady: sync?.isLoggedIn != false) }
+            Tab("走る", systemImage: "figure.run", value: AppTab.run) { RunSetupView(recorder: recorder, courses: courses, defaultPaceS: sync?.defaultTargetPaceS, isReady: sync?.isLoggedIn != false) }
             Tab("プロフィール", systemImage: "person.crop.circle", value: AppTab.profile) { AccountView(library: library, sync: sync, social: social) }
                 .badge(social?.follows?.requests.count ?? 0) // 届いたフォローの申請
         }
-        .fullScreenCover(isPresented: $showsRecording) { RecordView(recorder: recorder) }
+        .fullScreenCover(isPresented: $showsRecording) { RecordView(recorder: recorder, course: courses.selected) }
         .onChange(of: recorder.phase) { old, new in
             switch new {
             case .countdown, .recording: showsRecording = true
@@ -34,6 +35,7 @@ struct RootView: View {
         .onChange(of: sync?.isLoggedIn) { _, isLoggedIn in
             social?.reset()
             guard isLoggedIn == true else { return }
+            courses.use(sync?.userID)
             tab = .run // ログインし直したら、最初の画面から始める
             Task { await social?.refreshFollows() }
         }

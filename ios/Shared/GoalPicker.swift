@@ -13,7 +13,7 @@ struct GoalPicker: View {
         switch goal.target {
         case .distance(let meters):
             Picker("距離", selection: Binding(get: { Int(meters) }, set: { goal.target = .distance(meters: Double($0)) })) {
-                ForEach(Array(stride(from: 500, through: 42_000, by: 500)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
+                ForEach(distances(including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
             }
         case .duration(let seconds):
             Picker("時間", selection: Binding(get: { seconds }, set: { goal.target = .duration(seconds: $0) })) {
@@ -22,6 +22,9 @@ struct GoalPicker: View {
         }
         PacePicker(title: "目標ペース", paceS: $goal.paceS)
     }
+
+    /// ルートの距離など、500m 刻みでない値が入っていれば加える
+    private func distances(including meters: Int) -> [Int] { Set(stride(from: 500, through: 42_000, by: 500)).union([meters]).sorted() }
 
     private var isDistance: Binding<Bool> {
         Binding {
@@ -90,4 +93,5 @@ struct RecordingWarning: View {
 
 extension URL {
     static var runs: URL { applicationSupportDirectory.appending(path: "Runs") }
+    static var courses: URL { applicationSupportDirectory.appending(path: "Courses") }
 }

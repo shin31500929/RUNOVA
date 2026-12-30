@@ -16,6 +16,14 @@ public struct Goal: Codable, Hashable, Sendable {
         self.paceS = paceS
     }
 
+    /// 走る距離。時間の目標では、目標ペースで進む距離
+    public var distanceM: Double {
+        switch target {
+        case .distance(let meters): meters
+        case .duration(let seconds): Double(seconds) / Double(paceS) * 1000
+        }
+    }
+
     /// 目標に対する割合。1 以上なら達成。
     public func progress(distanceM: Double, movingMs: Int) -> Double {
         switch target {
@@ -55,10 +63,7 @@ public struct Fix: Codable, Hashable, Sendable {
     }
 
     func distance(to other: Fix) -> Double {
-        let rad = Double.pi / 180
-        let dLat = (other.lat - lat) * rad, dLon = (other.lon - lon) * rad
-        let h = pow(sin(dLat / 2), 2) + cos(lat * rad) * cos(other.lat * rad) * pow(sin(dLon / 2), 2)
-        return 2 * 6_371_008.8 * asin(min(1, sqrt(h)))
+        Coordinate(lat: lat, lon: lon).distance(to: Coordinate(lat: other.lat, lon: other.lon))
     }
 }
 

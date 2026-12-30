@@ -38,11 +38,11 @@ struct AccountDeletionView: View {
                 Text("心拍数と、その保存への同意")
             }
             Section {
-                Toggle("この端末の記録も削除する", isOn: $deletesLocalRuns)
+                Toggle("この端末の記録とルートも削除する", isOn: $deletesLocalRuns)
             } footer: {
                 Text(deletesLocalRuns
-                    ? "この端末の記録の一覧も空になります。Watchに残っている控えも削除します。"
-                    : "この端末の記録は残ります。次にこの端末でログインすると、残した記録はそのアカウントのものとしてサーバーに保存されます。")
+                    ? "この端末の記録と、作ったルートをすべて消します。Watchに残っている控えも削除します。"
+                    : "この端末の記録と、作ったルートは残ります。次にこの端末でログインすると、そのアカウントのものになり、記録はサーバーに保存されます。")
             }
             Section {
                 Button(role: .destructive) { confirms = true } label: {
@@ -57,7 +57,7 @@ struct AccountDeletionView: View {
                 .confirmationDialog("アカウントを削除します", isPresented: $confirms, titleVisibility: .visible) {
                     Button("削除する", role: .destructive) { Task { await delete() } }
                 } message: {
-                    Text(deletesLocalRuns ? "サーバーとこの端末の記録をすべて削除します。元に戻せません。" : "サーバー上の記録をすべて削除します。元に戻せません。")
+                    Text(deletesLocalRuns ? "サーバーとこの端末の記録、作ったルートをすべて削除します。元に戻せません。" : "サーバー上の記録をすべて削除します。元に戻せません。")
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {

@@ -4,13 +4,16 @@ import SwiftUI
 /// 「走る」タブ。目標を決めて計測を始める。途中で終わった記録があれば、先に再開か保存をする。
 struct RunSetupView: View {
     let recorder: RunRecorder
+    let courses: CourseLibrary
     let defaultPaceS: Int?
     /// ログインの画面が重なっている間は、許可を求めない
     let isReady: Bool
     @State private var goal: Goal
+    @State private var isCreatingCourse = false
 
-    init(recorder: RunRecorder, defaultPaceS: Int?, isReady: Bool) {
+    init(recorder: RunRecorder, courses: CourseLibrary, defaultPaceS: Int?, isReady: Bool) {
         self.recorder = recorder
+        self.courses = courses
         self.defaultPaceS = defaultPaceS
         self.isReady = isReady
         _goal = State(initialValue: GoalPicker.initialGoal(defaultPaceS: defaultPaceS))
@@ -27,6 +30,7 @@ struct RunSetupView: View {
                     }
                     .disabled(recorder.phase != .idle)
                 }
+                CourseSection(courses: courses, goal: goal) { isCreatingCourse = true }
                 Section("目標") { GoalPicker(goal: $goal) }
                 Section {
                     Button {
@@ -50,8 +54,12 @@ struct RunSetupView: View {
             }
             .navigationTitle("走る")
         }
+        // Section に付けると行ごとに重なるため、画面全体に付ける
+        .fullScreenCover(isPresented: $isCreatingCourse) { CourseEditor(courses: courses, goal: goal) }
         // タブを開いたままログインやプロフィールで変わったとき。ほかの項目は選んだまま残す
         .onChange(of: defaultPaceS) { goal.paceS = GoalPicker.initialGoal(defaultPaceS: defaultPaceS).paceS }
+        // ルートを選んだら、その距離を目標にする。後から変えてもよい
+        .onChange(of: courses.selected) { _, course in if let course { goal.target = .distance(meters: course.goalDistanceM) } }
         .task(id: isReady && recorder.unfinished == nil) { if isReady, recorder.unfinished == nil { await recorder.requestPermissions() } }
     }
 }
