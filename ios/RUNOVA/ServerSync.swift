@@ -34,6 +34,8 @@ final class ServerSync {
     @ObservationIgnored private var needsAnotherPass = false
     /// アカウントの削除で消した記録を伝える
     @ObservationIgnored var onForget: ([UUID]) -> Void = { _ in }
+    /// アカウントを削除した後、端末のルートも整理する。引数は、アカウントと、端末のものも消すか
+    @ObservationIgnored var onAccountDeletion: (UUID, Bool) throws -> Void = { _, _ in }
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var isDeletingAccount = false
@@ -167,6 +169,7 @@ final class ServerSync {
         AvatarCache(userID: userID).remove()
         var deleted: [UUID] = []
         do { try store.forget(userID, deletingRuns: deletingLocalRuns) { deleted.append($0) } } catch { result = .localDataRemains }
+        do { try onAccountDeletion(userID, deletingLocalRuns) } catch { result = .localDataRemains }
         onForget(deleted)
         return result
     }

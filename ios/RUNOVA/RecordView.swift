@@ -4,6 +4,8 @@ import SwiftUI
 /// カウントダウンから保存まで。タブの上に重ねて出し、終わると RootView が閉じる
 struct RecordView: View {
     let recorder: RunRecorder
+    /// 走る前に選んだルート
+    let course: Course?
     @State private var confirmsFinish = false
 
     var body: some View {
@@ -23,7 +25,7 @@ struct RecordView: View {
         if let state = recorder.state {
             VStack(spacing: 28) {
                 RecordingWarning(recorder: recorder)
-                Spacer()
+                if let course { CourseMap(course: course) } else { Spacer() }
                 metric("km", Format.km(state.distanceM), size: 96)
                 HStack {
                     metric("時間", Format.duration(ms: state.movingMs(at: recorder.nowMs)), size: 40)
@@ -31,7 +33,7 @@ struct RecordView: View {
                     metric("平均ペース", Format.pace(state.averagePaceS), size: 40)
                 }
                 ProgressView(value: min(1, state.header.goal.progress(distanceM: state.distanceM, movingMs: state.movingMs(at: recorder.nowMs))))
-                Spacer()
+                if course == nil { Spacer() }
                 HStack(spacing: 16) {
                     Button { recorder.togglePause() } label: {
                         Label(recorder.isPaused ? "再開" : "一時停止", systemImage: recorder.isPaused ? "play.fill" : "pause.fill")

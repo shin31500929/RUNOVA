@@ -55,10 +55,7 @@ public struct Fix: Codable, Hashable, Sendable {
     }
 
     func distance(to other: Fix) -> Double {
-        let rad = Double.pi / 180
-        let dLat = (other.lat - lat) * rad, dLon = (other.lon - lon) * rad
-        let h = pow(sin(dLat / 2), 2) + cos(lat * rad) * cos(other.lat * rad) * pow(sin(dLon / 2), 2)
-        return 2 * 6_371_008.8 * asin(min(1, sqrt(h)))
+        Coordinate(lat: lat, lon: lon).distance(to: Coordinate(lat: other.lat, lon: other.lon))
     }
 }
 
