@@ -9,6 +9,13 @@ public struct Split: Codable, Hashable, Sendable {
     public var paceS: Double { movingMs / distanceM }
 }
 
+/// 停止を挟まない時間帯に進んだ距離。時刻は開始からの経過時間
+public struct DistanceSpan: Hashable, Sendable {
+    public let fromMs: Int
+    public let toMs: Int
+    public let meters: Double
+}
+
 public enum GPSStatus: Hashable, Sendable { case good, weak, lost }
 
 /// イベントを順に適用した結果。走行中の表示にも、保存後の集計にも使う。
@@ -134,6 +141,33 @@ public struct RunState: Sendable {
             all.append(Split(number: all.count + 1, distanceM: rest, movingMs: restMs, isValid: !splitHasGap))
         }
         return all
+    }
+
+    /// 距離を、走っていた時間帯ごとに分けたもの。区間の中では同じ速さだったとみなす
+    public var distanceSpans: [DistanceSpan] {
+        var active: [(from: Int, to: Int)] = [], from = 0
+        let end = endMs ?? lastMs
+        for pause in pauses {
+            if pause.from > from { active.append((from, pause.from)) }
+            from = pause.to ?? end
+        }
+        if end > from { active.append((from, end)) }
+
+        var spans: [DistanceSpan] = [], splitStart = 0.0
+        for split in splits where split.movingMs > 0 {
+            let splitEnd = splitStart + split.movingMs
+            var activeStart = 0.0 // 停止を除いた時間での位置
+            for (from, to) in active {
+                let low = max(splitStart, activeStart), high = min(splitEnd, activeStart + Double(to - from))
+                if high > low {
+                    spans.append(DistanceSpan(fromMs: from + Int((low - activeStart).rounded()), toMs: from + Int((high - activeStart).rounded()),
+                                              meters: split.distanceM * (high - low) / split.movingMs))
+                }
+                activeStart += Double(to - from)
+            }
+            splitStart = splitEnd
+        }
+        return spans
     }
 
     private func wasPaused(at ms: Int) -> Bool { pauses.contains { ms >= $0.from && ms < $0.to ?? .max } }
