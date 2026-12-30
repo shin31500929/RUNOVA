@@ -9,4 +9,14 @@ CREATE TABLE IF NOT EXISTS user_avatars (
   data         bytea NOT NULL CHECK (octet_length(data) BETWEEN 1 AND 2097152)
 );
 
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id  uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  followee_id  uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  approved_at  timestamptz, -- NULL なら、followee がまだ承認していない申請
+  PRIMARY KEY (follower_id, followee_id),
+  CHECK (follower_id <> followee_id)
+);
+CREATE INDEX IF NOT EXISTS follows_followee ON follows (followee_id);
+
 COMMIT;

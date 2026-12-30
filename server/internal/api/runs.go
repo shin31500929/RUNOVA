@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -65,31 +66,44 @@ func (s *Server) getRun(c *gin.Context) error {
 }
 
 func (s *Server) listRuns(c *gin.Context) error {
-	limit := 30
-	if raw, ok := c.GetQuery("limit"); ok {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 100 {
-			return invalid(run.FieldError{Field: "limit", Message: "1から100にしてください"})
-		}
-		limit = n
-	}
-	var after *store.Cursor
-	if raw, ok := c.GetQuery("cursor"); ok {
-		if after = decodeCursor(raw); after == nil {
-			return invalid(run.FieldError{Field: "cursor", Message: "前回のnext_cursorを送ってください"})
-		}
+	after, limit, err := page(c, 30, 100)
+	if err != nil {
+		return err
 	}
 	items, next, err := s.store.ListRuns(c.Request.Context(), identity(c).UserID, after, limit)
 	if err != nil {
 		return err
 	}
-	var cursor *string
-	if next != nil {
-		v := base64.RawURLEncoding.EncodeToString([]byte(next.StartedAt.Format(time.RFC3339Nano) + "|" + next.ID.String()))
-		cursor = &v
-	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "next_cursor": cursor})
+	c.JSON(http.StatusOK, gin.H{"items": items, "next_cursor": encodeCursor(next)})
 	return nil
+}
+
+// page は、一覧の件数と続きの位置を読み取る。
+func page(c *gin.Context, limit, most int) (*store.Cursor, int, error) {
+	if raw, ok := c.GetQuery("limit"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > most {
+			return nil, 0, invalid(run.FieldError{Field: "limit", Message: fmt.Sprintf("1から%dにしてください", most)})
+		}
+		limit = n
+	}
+	raw, ok := c.GetQuery("cursor")
+	if !ok {
+		return nil, limit, nil
+	}
+	after := decodeCursor(raw)
+	if after == nil {
+		return nil, 0, invalid(run.FieldError{Field: "cursor", Message: "前回のnext_cursorを送ってください"})
+	}
+	return after, limit, nil
+}
+
+// encodeCursor は、続きがなければ nil を返す。
+func encodeCursor(next *store.Cursor) *string {
+	if next == nil {
+		return nil
+	}
+	return new(base64.RawURLEncoding.EncodeToString([]byte(next.StartedAt.Format(time.RFC3339Nano) + "|" + next.ID.String())))
 }
 
 func decodeCursor(raw string) *store.Cursor {

@@ -464,6 +464,22 @@ private final class FakeRuns: @unchecked Sendable {
     #expect(store.all().map(\.header.id) == [server.ids[0], server.ids[2]])
 }
 
+// MARK: タイムラインとフォロー
+
+@Test func timelineIsDecoded() async throws {
+    let id = UUID()
+    let client = Stub.client(logins: MemoryLogins(valid)) { request in
+        #expect(query(request.url!) == ["cursor": "x"])
+        return (200, #"""
+        {"items":[{"run_id":"\#(id)","user":{"id":"\#(id)","display_name":"花子","avatar_url":null},"started_at":"2026-12-01T00:00:00Z","time_zone":"Asia/Tokyo",
+        "distance_m":5000.5,"moving_ms":1800000,"avg_pace_s":360,"score_total":null,"route":[[[35.1,139.1],[35.2,139.2]]]}],"next_cursor":null}
+        """#)
+    }
+    let page = try await client.timeline(after: "x", as: valid.userID)
+    #expect(page.nextCursor == nil && page.items.map(\.id) == [id])
+    #expect(page.items[0].user.displayName == "花子" && page.items[0].route == [[[35.1, 139.1], [35.2, 139.2]]] && page.items[0].scoreTotal == nil)
+}
+
 // MARK: Google ログイン
 
 private func query(_ url: URL) -> [String: String] {
@@ -551,6 +567,28 @@ struct ServerTests {
         #expect(gps.map { ($0["elapsed_ms"] as! [Int]) } == local.segments.map { $0.map(\.ms) })
         #expect(gps.map { ($0["lat"] as! [Double]) } == local.segments.map { $0.map(\.lat) })
         #expect(series["heart_rate"] is NSNull)
+    }
+
+    @Test func followersSeeRunsAfterApproval() async throws {
+        let store = try makeStore([run(meters: 3000)])
+        let (runner, _) = try await login(), (fan, _) = try await login()
+        let runnerID = runner.userID!, fanID = fan.userID!, name = "走者\(UUID().uuidString.prefix(8))"
+        try await runner.updateProfile(from: Profile(displayName: "ランナー", defaultTargetPaceS: nil), to: Profile(displayName: name, defaultTargetPaceS: nil), as: runnerID)
+        #expect(await syncPendingRuns(store: store, client: runner) == .done)
+
+        #expect(try await fan.searchUsers(name, as: fanID).map(\.followStatus) == [.none])
+        try await fan.follow(runnerID, as: fanID)
+        #expect(try await fan.searchUsers(name, as: fanID).map(\.followStatus) == [.requested])
+        #expect(try await fan.timeline(as: fanID).items.isEmpty)
+        #expect(try await runner.follows(as: runnerID).requests.map(\.id) == [fanID])
+        try await runner.approveFollower(fanID, as: runnerID)
+        let posts = try await fan.timeline(as: fanID).items
+        #expect(posts.map(\.id) == store.all().map(\.header.id) && posts[0].user.displayName == name && posts[0].route?.isEmpty == false)
+        #expect(try await fan.follows(as: fanID).following.map(\.id) == [runnerID])
+        try await runner.removeFollower(fanID, as: runnerID)
+        #expect(try await fan.timeline(as: fanID).items.isEmpty)
+        try await fan.unfollow(runnerID, as: fanID) // もうなくても成功する
+        try await runner.approveFollower(fanID, as: runnerID)
     }
 
     @Test func heartRateFollowsTheConsent() async throws {

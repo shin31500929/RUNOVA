@@ -8,6 +8,7 @@ struct RUNOVAApp: App {
     @State private var recorder: RunRecorder
     @State private var showsSplash: Bool
     private let sync: ServerSync?
+    @State private var social: Social?
     private let health: HealthExport
     @Environment(\.scenePhase) private var scenePhase
 
@@ -28,6 +29,7 @@ struct RUNOVAApp: App {
             sync?.sync()
         }
         self.sync = sync
+        _social = State(initialValue: sync.map(Social.init))
         self.health = health
         _library = State(initialValue: library)
         _recorder = State(initialValue: recorder)
@@ -38,8 +40,8 @@ struct RUNOVAApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                RunListView(library: library, recorder: recorder, sync: sync).accessibilityHidden(asksForLogin)
-                // 計測やアカウント削除の画面を閉じないよう、履歴と入れ替えずに重ねる
+                RootView(library: library, recorder: recorder, sync: sync, social: social).accessibilityHidden(asksForLogin)
+                // 計測やアカウント削除の画面を閉じないよう、タブと入れ替えずに重ねる
                 if asksForLogin, let sync { LoginView(sync: sync).transition(.opacity) }
                 if showsSplash {
                     SplashView { withAnimation(.easeOut(duration: 0.25)) { showsSplash = false } }.zIndex(1)
@@ -51,6 +53,7 @@ struct RUNOVAApp: App {
             guard phase == .active else { return }
             sync?.sync()
             health.savePending()
+            Task { await social?.refreshFollows() }
         }
     }
 

@@ -1,7 +1,7 @@
 import AuthenticationServices
 import SwiftUI
 
-/// ログインするまで履歴の上に重ねる画面。スプラッシュと同じ位置にロゴを置き、続きに見せる。
+/// ログインするまでタブの上に重ねる画面。スプラッシュと同じ位置にロゴを置き、続きに見せる。
 struct LoginView: View {
     let sync: ServerSync
     @Environment(\.webAuthenticationSession) private var webAuthentication
@@ -44,7 +44,7 @@ struct LoginView: View {
                 }
                 .buttonStyle(.bordered)
                 #endif
-                Text("ログインすると、この端末の走行の記録をアカウントに保存します。Googleの名前とメールアドレスは受け取りません。")
+                Text("ログインすると、この端末の走行の記録をアカウントに保存し、承認したフォロワーに公開します（心拍数を除く）。Googleの名前とメールアドレスは受け取りません。")
                     .font(.footnote).foregroundStyle(.white.opacity(0.7))
             }
             .multilineTextAlignment(.center)

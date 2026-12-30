@@ -33,7 +33,7 @@ struct AccountDeletionView: View {
     private var form: some View {
         List {
             Section("サーバーから削除するもの") {
-                Text("プロフィールとログイン情報")
+                Text("プロフィール、ログイン情報、フォローのつながり")
                 Text("すべての走行記録、GPSログ、スコア")
                 Text("心拍数と、その保存への同意")
             }
@@ -41,7 +41,7 @@ struct AccountDeletionView: View {
                 Toggle("この端末の記録も削除する", isOn: $deletesLocalRuns)
             } footer: {
                 Text(deletesLocalRuns
-                    ? "この端末の履歴も空になります。Watchに残っている控えも削除します。"
+                    ? "この端末の記録の一覧も空になります。Watchに残っている控えも削除します。"
                     : "この端末の記録は残ります。次にこの端末でログインすると、残した記録はそのアカウントのものとしてサーバーに保存されます。")
             }
             Section {
@@ -76,7 +76,7 @@ struct AccountDeletionView: View {
         case .done: isDone = true
         case .localDataRemains:
             isDone = true
-            error = "ただし、この端末の記録の一部を処理できませんでした。履歴に残っている記録は、1件ずつ削除できます。"
+            error = "ただし、この端末の記録の一部を処理できませんでした。一覧に残っている記録は、1件ずつ削除できます。"
         case .failed: error = "削除できたか確認できませんでした。通信を確認して、もう一度お試しください"
         case .loginRequired: error = "ログインが切れています。もう一度ログインしてからお試しください"
         }

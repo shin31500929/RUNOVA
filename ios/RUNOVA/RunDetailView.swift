@@ -99,7 +99,7 @@ private struct RunDetail: View {
                         }
                     }
                 } message: {
-                    Text("履歴と集計からも消えます。元に戻せません。\(serverNote)")
+                    Text("一覧と集計からも消えます。元に戻せません。\(serverNote)")
                 }
         } footer: {
             Text("ヘルスケアに保存されたワークアウトとルートは、ここでは削除されません。ヘルスケアアプリで削除できます。")

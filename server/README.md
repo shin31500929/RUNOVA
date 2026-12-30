@@ -20,6 +20,12 @@
 | PUT /v1/me/consents/heart-rate | 心拍数の保存への同意 |
 | DELETE /v1/me/consents/heart-rate | 同意の撤回と心拍数の削除 |
 | GET /v1/stats | 週・月・年ごとの集計 |
+| GET /v1/timeline | 自分とフォロー中の人の走行を新しい順に取得。投稿は別に保存せず、走行の記録から作る |
+| GET /v1/users/{user_id}/avatar | 利用者の画像 |
+| GET /v1/users?q= | 表示名で利用者を探す |
+| PUT・DELETE /v1/users/{user_id}/follow | フォローの申請・取り消し |
+| GET /v1/me/follows | 届いた申請、フォロワー、フォロー中の一覧 |
+| PUT・DELETE /v1/me/followers/{user_id} | 申請の承認、申請の拒否やフォロワーの削除 |
 
 ほかの操作と、ログインの回数制限（429）は未実装です。
 

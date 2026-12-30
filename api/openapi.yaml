@@ -328,6 +328,134 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /timeline:
+    get:
+      tags: [timeline]
+      operationId: getTimeline
+      summary: 自分と、フォロー中の人の走行を新しい順に取得する
+      description: 保存した走行は、すべて自動で載る。記録を消すと消え、GPS ログを消すとルートだけが消える。心拍数は含めない。
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, description: 前回の next_cursor, schema: { type: string } }
+      responses:
+        '200':
+          description: 投稿の一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Post' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users:
+    get:
+      tags: [follows]
+      operationId: searchUsers
+      summary: 表示名で利用者を探す。自分は含めない。最大 30 人
+      parameters:
+        - { name: q, in: query, required: true, description: 表示名の一部, schema: { type: string, minLength: 1, maxLength: 50 } }
+      responses:
+        '200':
+          description: 見つかった利用者
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Person' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users/{user_id}/follow:
+    put:
+      tags: [follows]
+      operationId: follow
+      summary: フォローを申請する。相手が承認すると、その人の走行がタイムラインに載る
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 今の状態。申請済みでも同じ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [follow_status]
+                properties:
+                  follow_status: { type: string, enum: [requested, following] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [follows]
+      operationId: unfollow
+      summary: フォローか申請をやめる。もともとなくても 204 を返す
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: 完了 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /me/follows:
+    get:
+      tags: [follows]
+      operationId: getFollows
+      summary: 届いた申請、フォロワー、フォロー中の人を新しい順に取得する
+      responses:
+        '200':
+          description: つながりの一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests, followers, following]
+                properties:
+                  requests: { type: array, description: まだ承認していない申請, items: { $ref: '#/components/schemas/Person' } }
+                  followers: { type: array, items: { $ref: '#/components/schemas/Person' } }
+                  following: { type: array, items: { $ref: '#/components/schemas/Person' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /me/followers/{user_id}:
+    put:
+      tags: [follows]
+      operationId: approveFollower
+      summary: 届いたフォローの申請を承認する
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: 完了。承認済みでも同じ }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [follows]
+      operationId: removeFollower
+      summary: 申請を断るか、フォロワーを外す。もともとなくても 204 を返す
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: 完了 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users/{user_id}/avatar:
+    get:
+      tags: [timeline]
+      operationId: getUserAvatar
+      summary: 利用者のプロフィール画像を取得する
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 画像
+          content:
+            image/jpeg: {}
+            image/png: {}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -439,6 +567,39 @@ components:
         policy_version: { type: string }
         granted_at: { type: string, format: date-time }
 
+    Author:
+      type: object
+      required: [id, display_name, avatar_url]
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { $ref: '#/components/schemas/DisplayName' }
+        avatar_url: { type: [string, 'null'], format: uri-reference, description: 'GET /users/{user_id}/avatar のパス。画像を変えるたびに変わる。画像がなければ null' }
+    Person:
+      allOf:
+        - { $ref: '#/components/schemas/Author' }
+        - type: object
+          required: [follow_status]
+          properties:
+            follow_status: { type: string, enum: [none, requested, following], description: 自分からその人へのフォローの状態 }
+    Post:
+      type: object
+      required: [run_id, user, started_at, time_zone, distance_m, moving_ms, avg_pace_s, score_total, route]
+      properties:
+        run_id: { type: string, format: uuid }
+        user: { $ref: '#/components/schemas/Author' }
+        started_at: { type: string, format: date-time }
+        time_zone: { type: string }
+        distance_m: { type: number }
+        moving_ms: { type: integer }
+        avg_pace_s: { type: [number, 'null'] }
+        score_total: { type: [integer, 'null'] }
+        route:
+          type: [array, 'null']
+          description: 途切れるごとに分けた線。点は [緯度, 経度]。出発地と到着地のまわり（200m 以上）は含めず、点も間引く。見せる部分がなければ null
+          items:
+            type: array
+            minItems: 2
+            items: { type: array, minItems: 2, maxItems: 2, items: { type: number } }
     Goal:
       oneOf:
         - type: object

@@ -21,6 +21,8 @@ final class ServerSync {
     private(set) var declinedHeartRateConsent = false
     /// 走るときの目標ペースの初期値。圏外でも使えるよう、端末にも控える
     private(set) var defaultTargetPaceS: Int? { didSet { if defaultTargetPaceS != oldValue { onDefaultPaceChange(defaultTargetPaceS) } } }
+    /// 表示名。圏外でも出せるよう、端末にも控える。まだ取得できていなければ nil
+    private(set) var displayName: String?
     /// プロフィール画像。設定していないか、まだ取得できていなければ nil
     private(set) var avatar: UIImage?
     @ObservationIgnored var onDefaultPaceChange: (Int?) -> Void = { _ in }
@@ -100,7 +102,7 @@ final class ServerSync {
             restoredCount = nil
             updateLogin()
             await updateConsent()
-            await updateDefaultPace()
+            await updateKnownProfile()
             Task { await updateAvatar() } // 画像の取得を待たずに、送信の結果を出す
             onChange()
             if outcome == .retryLater { scheduleRetry() } else { retryDelay = Self.firstRetry }
@@ -161,6 +163,7 @@ final class ServerSync {
         guard result == .done else { return result }
         if let declinedKey { UserDefaults.standard.removeObject(forKey: declinedKey) }
         UserDefaults.standard.removeObject(forKey: Self.paceKey(userID))
+        UserDefaults.standard.removeObject(forKey: Self.nameKey(userID))
         AvatarCache(userID: userID).remove()
         var deleted: [UUID] = []
         do { try store.forget(userID, deletingRuns: deletingLocalRuns) { deleted.append($0) } } catch { result = .localDataRemains }
@@ -176,6 +179,7 @@ final class ServerSync {
             avatar = client.userID.flatMap { AvatarCache(userID: $0).image }
         }
         defaultTargetPaceS = client.userID.flatMap { UserDefaults.standard.object(forKey: Self.paceKey($0)) as? Int }
+        displayName = client.userID.flatMap { UserDefaults.standard.string(forKey: Self.nameKey($0)) }
         declinedHeartRateConsent = declinedKey.map(UserDefaults.standard.bool) ?? false
     }
 
@@ -190,10 +194,12 @@ final class ServerSync {
     }
 
     private static func paceKey(_ userID: UUID) -> String { "default-target-pace-\(userID)" }
+    private static func nameKey(_ userID: UUID) -> String { "display-name-\(userID)" }
 
-    private func updateDefaultPace() async {
+    private func updateKnownProfile() async {
         guard let userID = client.userID, let profile = await client.profile(of: userID), userID == client.userID else { return }
         UserDefaults.standard.set(profile.defaultTargetPaceS, forKey: Self.paceKey(userID))
+        UserDefaults.standard.set(profile.displayName, forKey: Self.nameKey(userID))
         updateLogin()
     }
 
@@ -224,6 +230,19 @@ final class ServerSync {
         guard await client.avatarVersion(of: userID) == .some(version), userID == client.userID else { return }
         try? cache.save(data, version: version)
         avatar = image
+    }
+
+    // MARK: タイムラインとフォロー
+
+    var userID: UUID? { client.userID }
+
+    /// ログイン中のアカウントで通信する。ログインが切れていたら、画面にも反映する
+    func perform<T: Sendable>(_ action: (APIClient, UUID) async throws -> T) async throws -> T {
+        guard let userID = client.userID else { throw APIError.loginRequired }
+        do { return try await action(client, userID) } catch {
+            updateLogin()
+            throw error
+        }
     }
 
     // MARK: 心拍数の同意
@@ -260,7 +279,7 @@ final class ServerSync {
             throw error
         }
         await updateConsent()
-        await updateDefaultPace()
+        await updateKnownProfile()
         Task { await updateAvatar() }
         return result
     }
