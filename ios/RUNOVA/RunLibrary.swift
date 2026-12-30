@@ -15,7 +15,6 @@ final class RunLibrary: NSObject {
     @ObservationIgnored private var watchContext: WatchContext?
     @ObservationIgnored private nonisolated let store: RunStore
     @ObservationIgnored private let reader: Reader
-    @ObservationIgnored private var outlines: [RunSummary: RouteOutline] = [:]
     @ObservationIgnored private var reloads = 0
 
     init(store: RunStore) {
@@ -43,19 +42,6 @@ final class RunLibrary: NSObject {
 
     /// 地図や区間など、一覧にない内容も読む
     nonisolated func load(_ id: UUID) async -> RunState? { store.load(id) }
-
-    /// 一覧に描くルートの形。GPS ログを消すと控え（RunSummary）が変わるので、古い形は使われない
-    func outline(of run: RunSummary) async -> RouteOutline? {
-        guard !run.isRouteDeleted else { return nil }
-        if let known = outlines[run] { return known }
-        let outline = await readOutline(run.header.id)
-        outlines[run] = outline
-        return outline
-    }
-
-    private nonisolated func readOutline(_ id: UUID) async -> RouteOutline? { 
-        store.load(id).flatMap { RouteOutline($0.segments.map { $0.map { ($0.lat, $0.lon) } }) }
-    }
 
     func file(for run: RunState) -> URL { store.url(for: run.header.id) }
 
