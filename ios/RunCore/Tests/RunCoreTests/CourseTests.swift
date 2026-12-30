@@ -73,7 +73,7 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 }
 
 @Test func distanceIsReadFromTheText() {
-    func read(_ text: String) -> Double? { CoursePlanner.distanceM(in: text, paceS: 360) }
+    func read(_ text: String) -> Double? { CoursePlanner.target(in: text).map { Goal(target: $0, paceS: 360).distanceM } }
     #expect(read("公園を通って5km") == 5000 && read("３．５キロくらい") == 3500 && read("10 km走りたい") == 10_000)
     #expect(read("800m") == 800 && read("800メートル") == 800)
     #expect(read("30分走る") == 5000 && read("1時間30分") == 15_000) // 6:00 /km

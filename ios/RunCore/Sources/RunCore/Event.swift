@@ -16,6 +16,14 @@ public struct Goal: Codable, Hashable, Sendable {
         self.paceS = paceS
     }
 
+    /// 走る距離。時間の目標では、目標ペースで進む距離
+    public var distanceM: Double {
+        switch target {
+        case .distance(let meters): meters
+        case .duration(let seconds): Double(seconds) / Double(paceS) * 1000
+        }
+    }
+
     /// 目標に対する割合。1 以上なら達成。
     public func progress(distanceM: Double, movingMs: Int) -> Double {
         switch target {

@@ -126,7 +126,10 @@ struct CourseLine: MapContent {
     var body: some MapContent {
         if path.count > 1, let start = path.first, let goal = path.last {
             MapPolyline(coordinates: path.map(\.location)).stroke(.blue, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-            Annotation("", coordinate: goal.location) { Circle().fill(.red).stroke(.white, lineWidth: 3).frame(width: 14, height: 14).accessibilityLabel("ゴール") }
+            // 1 周して戻るルートでは、重なるゴールを出さない
+            if start.distance(to: goal) > 30 {
+                Annotation("", coordinate: goal.location) { Circle().fill(.red).stroke(.white, lineWidth: 3).frame(width: 14, height: 14).accessibilityLabel("ゴール") }
+            }
             Annotation("", coordinate: start.location) { Circle().fill(.green).stroke(.white, lineWidth: 3).frame(width: 14, height: 14).accessibilityLabel("スタート") }
         }
     }

@@ -9,18 +9,18 @@ public enum CoursePlanner {
     /// 希望の距離との差がこれ以内なら、それ以上直さない
     private static let tolerance = 0.05
 
-    /// 文章に書かれた距離。「5km」「3.5キロ」「800m」のほか、「30分」は目標ペースで走る距離にする
-    public static func distanceM(in text: String, paceS: Int) -> Double? {
+    /// 文章に書かれた距離か時間。「5km」「3.5キロ」「800m」「1時間30分」など
+    public static func target(in text: String) -> Goal.Target? {
         let text = (text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text).lowercased()
         func number(before unit: String) -> Double? {
             guard let range = text.range(of: "[0-9]+(\\.[0-9]+)?(?=\\s*(\(unit)))", options: .regularExpression) else { return nil }
             return Double(text[range])
         }
         // 半角に直すと、カタカナも半角になる
-        if let km = number(before: "km|k|ｷﾛ|㎞") { return km * 1000 }
+        if let km = number(before: "km|k|ｷﾛ|㎞") { return .distance(meters: km * 1000) }
         let hours = number(before: "時間"), minutes = number(before: "分")
-        if hours != nil || minutes != nil { return ((hours ?? 0) * 60 + (minutes ?? 0)) * 60 / Double(paceS) * 1000 }
-        return number(before: "m|ﾒｰﾄﾙ")
+        if hours != nil || minutes != nil { return .duration(seconds: Int(((hours ?? 0) * 60 + (minutes ?? 0)) * 60)) }
+        return number(before: "m|ﾒｰﾄﾙ").map { .distance(meters: $0) }
     }
 
     /// その場所を通って戻っても、希望の距離に収まるか

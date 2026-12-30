@@ -14,16 +14,11 @@ struct CourseMaker {
         var note: String?
     }
 
-    /// 希望の文章を AI に読ませ、場所を地図で探す。文章に書かれた距離は、AI の答えより優先する
-    static func request(for wish: String, from start: Coordinate, goal: Goal) async throws -> Request {
+    /// 希望の文章を AI に読ませ、場所を地図で探す
+    static func request(for wish: String, distanceM: Double, from start: Coordinate) async throws -> Request {
         guard #available(iOS 26.0, *) else { throw CancellationError() } // AI を使えないときは呼ばない
-        let usual: Double = switch goal.target {
-        case .distance(let meters): meters
-        case .duration(let seconds): Double(seconds) / Double(goal.paceS) * 1000
-        }
-        let idea = try await CourseAI.idea(for: wish, usualKm: (usual / 100).rounded() / 10)
-        let distance = CoursePlanner.distanceM(in: wish, paceS: goal.paceS) ?? idea.distanceKm * 1000
-        var request = Request(distanceM: min(42_195, max(500, distance)), name: idea.name)
+        let idea = try await CourseAI.idea(for: wish)
+        var request = Request(distanceM: distanceM, name: idea.name)
         guard let query = idea.place else { return request }
         let found = await places(matching: query, near: start, within: request.distanceM)
         if let place = found.first(where: { CoursePlanner.canPass($0.at, from: start, distanceM: request.distanceM) }) {

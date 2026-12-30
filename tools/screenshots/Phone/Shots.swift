@@ -82,21 +82,32 @@ final class Shots: XCTestCase {
         allow()
         snap("c01-run")
         tap("ルートを作る")
-        let opened = app.staticTexts["地図をタップして、スタート地点を置いてください"].waitForExistence(timeout: 10)
+        let opened = app.buttons["作る"].waitForExistence(timeout: 10)
         print("CHECK 最初のタップで開いた: \(opened)")
         if !opened { snap("zz-not-opened"); tap("ルートを作る") }
         snap("c02-editor-empty", wait: 25)
         let field0 = app.textFields.firstMatch
         print("CHECK AIを使える: \(field0.exists)")
         func waitForCourse() { _ = app.staticTexts["ルートを考えています"].waitForExistence(timeout: 3); for _ in 0..<90 where app.staticTexts["ルートを考えています"].exists { Thread.sleep(forTimeInterval: 1) } }
+        func pick(_ now: String, _ item: String) {
+            print("CHECK ボタン: \(app.buttons.allElementsBoundByIndex.map { $0.label })")
+            let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", now)).firstMatch
+            if found.exists { found.tap() } else { print("MISSING \(now)") }; Thread.sleep(forTimeInterval: 1)
+            tap(item, last: true); Thread.sleep(forTimeInterval: 1)
+        }
+        // 現在地から距離で
+        tap("作る"); snap("c03-making", wait: 0.3); waitForCourse(); snap("c04-here-5km", wait: 3)
+        // 地図で選んだ地点から時間で
+        pick("現在地", "地図で選ぶ"); snap("c04a-choose-start")
+        tapMap(0.3, 0.3)
+        pick("決め方", "時間"); snap("c04b-time")
+        tap("作る"); waitForCourse(); snap("c04c-pin-30min", wait: 3)
         if field0.exists {
-            for (n, wish) in ["日比谷公園を通って5km", "川沿いを30分", "軽めに走りたい"].enumerated() {
+            for (n, wish) in ["日比谷公園を通る", "川沿いを40分"].enumerated() {
                 field0.tap(); field0.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + wish)
-                if n == 0 { snap("c03-typing") }
-                tap("作る"); waitForCourse(); snap("c04-ai-\(n)", wait: 3)
+                if n == 0 { snap("c04d-typing") }
+                tap("作る"); waitForCourse(); snap("c04e-ai-\(n)", wait: 3)
             }
-        } else {
-            tap("距離で作る"); snap("c03-making", wait: 0.3); waitForCourse(); snap("c04-made", wait: 3)
         }
         tap("別の案"); waitForCourse(); snap("c05-another", wait: 3)
         tap("1つ戻す"); snap("c06-undo")

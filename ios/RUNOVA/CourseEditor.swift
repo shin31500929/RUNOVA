@@ -2,18 +2,19 @@ import MapKit
 import RunCore
 import SwiftUI
 
-/// 希望を書くと AI がルートを作る。できたルートは、地図をタップして手でも直せる
+/// スタートと、距離か時間を選ぶとルートができる。希望を書けば AI が読んで加える。できたルートは、地図をタップして手でも直せる
 struct CourseEditor: View {
     let courses: CourseLibrary
-    let goal: Goal
-    var onSave: () -> Void = {}
+    let onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft = CourseDraft()
     @State private var position = MapCameraPosition.userLocation(fallback: .automatic)
     @State private var followsRoads = true
+    /// 今いる場所から始める。false なら、地図に置いた地点から始める
+    @State private var startsHere = true
+    /// 作るルートの長さ。時間なら、目標ペースで進む距離にする
+    @State private var length: Goal
     @State private var wish = ""
-    /// AI を使えないときに選ぶ距離
-    @State private var distanceM = 5000.0
     /// 今のルートのもとになった希望。「別の案」で使う
     @State private var request: CourseMaker.Request?
     @State private var variant = 0
@@ -24,6 +25,12 @@ struct CourseEditor: View {
     @State private var confirmsDiscard = false
     @State private var saveFailed = false
     @FocusState private var isWriting: Bool
+
+    init(courses: CourseLibrary, goal: Goal, onSave: @escaping () -> Void = {}) {
+        self.courses = courses
+        self.onSave = onSave
+        _length = State(initialValue: goal)
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,7 +56,6 @@ struct CourseEditor: View {
             }
             .alert("保存できませんでした", isPresented: $saveFailed) {} message: { Text("空き容量を確認して、もう一度お試しください") }
         }
-        .onAppear { if case .distance(let meters) = goal.target { distanceM = meters } }
         .onDisappear { making?.cancel() }
     }
 
@@ -74,6 +80,7 @@ struct CourseEditor: View {
             .onTapGesture(coordinateSpace: .global) { tapped in
                 guard !isWriting else { return isWriting = false }
                 guard making == nil, let place = proxy.convert(tapped, from: .global) else { return }
+                if draft.points.isEmpty { startsHere = false }
                 add(Coordinate(lat: place.latitude, lon: place.longitude))
             }
             .overlay {
@@ -102,21 +109,23 @@ struct CourseEditor: View {
             // 地図の大きさが変わってタップがずれないよう、いつも同じ高さで出す
             Text(hint).font(.footnote).foregroundStyle(problem == nil ? Color.secondary : .red).lineLimit(2, reservesSpace: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let reason = CourseAI.problem {
-                Text(reason).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                HStack {
-                    Stepper("\(Format.km(distanceM)) km", value: $distanceM, in: 500...42_000, step: 500).monospacedDigit()
-                    Button("距離で作る") { make(another: false) }.buttonStyle(.borderedProminent)
-                }
-            } else {
-                HStack {
-                    TextField("例: 公園を通って5 km", text: $wish)
+            conditions
+            HStack {
+                if CourseAI.problem == nil {
+                    TextField("AIへの希望（なくてもよい）例: 公園を通る", text: $wish)
                         .textFieldStyle(.roundedBorder)
                         .submitLabel(.go)
                         .focused($isWriting)
                         .onSubmit { if canMake { make(another: false) } }
-                    Button("作る", systemImage: "sparkles") { make(another: false) }.buttonStyle(.borderedProminent).disabled(!canMake)
                 }
+                Button { make(another: false) } label: {
+                    Label("作る", systemImage: "sparkles").frame(maxWidth: CourseAI.problem == nil ? nil : .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canMake)
+            }
+            if let reason = CourseAI.problem {
+                Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
                 Button("1つ戻す", systemImage: "arrow.uturn.backward") { draft.undo() }.disabled(draft.points.isEmpty)
@@ -134,7 +143,64 @@ struct CourseEditor: View {
         .disabled(making != nil)
     }
 
-    private var canMake: Bool { !wish.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// スタートと長さ
+    private var conditions: some View {
+        HStack(alignment: .top) {
+            condition("スタート") {
+                Picker("スタート", selection: Binding(get: { startsHere }, set: { choose(startsHere: $0) })) {
+                    Text("現在地").tag(true)
+                    Text("地図で選ぶ").tag(false)
+                }
+            }
+            condition("決め方") {
+                Picker("決め方", selection: Binding(get: { isDistance }, set: { length.target = $0 ? .distance(meters: 5000) : .duration(seconds: 1800) })) {
+                    Text("距離").tag(true)
+                    Text("時間").tag(false)
+                }
+            }
+            switch length.target {
+            case .distance(let meters):
+                condition("距離") {
+                    Picker("距離", selection: Binding(get: { Int(meters) }, set: { length.target = .distance(meters: Double($0)) })) {
+                        ForEach(options(from: 500, through: 42_000, by: 500, including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
+                    }
+                }
+            case .duration(let seconds):
+                condition("時間（約\(Format.km(length.distanceM)) km）") {
+                    Picker("時間", selection: Binding(get: { seconds }, set: { length.target = .duration(seconds: $0) })) {
+                        ForEach(options(from: 300, through: 18_000, by: 300, including: seconds), id: \.self) { Text("\($0 / 60)分").tag($0) }
+                    }
+                }
+            }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private func condition(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+            picker().fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func options(from: Int, through: Int, by step: Int, including value: Int) -> [Int] {
+        Set(stride(from: from, through: through, by: step)).union([value]).sorted()
+    }
+
+    private var isDistance: Bool { if case .distance = length.target { true } else { false } }
+
+    /// 地図で選ぶときは、次のタップをスタートにする
+    private func choose(startsHere: Bool) {
+        if !startsHere, self.startsHere {
+            draft = CourseDraft()
+            request = nil
+        }
+        self.startsHere = startsHere
+        problem = nil
+    }
+
+    private var canMake: Bool { startsHere || !draft.points.isEmpty }
 
     private var hint: String {
         if let problem { return problem }
@@ -144,8 +210,9 @@ struct CourseEditor: View {
             if let place = request.placeName { return "\(place)を通ります。地図をタップすると、続きを足せます" }
         }
         switch draft.points.count {
-        case 0: return "今いる場所から出て、戻ってくるルートを作ります。地図をタップして、自分で作ることもできます"
-        case 1: return "ここをスタートにします。続けてタップすると、自分でつなげます"
+        case 0:
+            return startsHere ? "現在地から出て、戻ってくるルートを作ります" : "地図をタップして、スタートを置いてください"
+        case 1: return "置いた地点から出て、戻ってくるルートを作ります。続けてタップすると、自分でつなげます"
         default: return "できあがったら、右上の「保存」を押してください"
         }
     }
@@ -154,18 +221,25 @@ struct CourseEditor: View {
 
     // MARK: 自動で作る
 
-    /// スタートは、地図に置いてあればそこ、なければ今いる場所
     private func make(another: Bool) {
         isWriting = false
         problem = nil
         let here = CLLocationManager().location.map { Coordinate(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude) }
-        guard let start = draft.points.first ?? here else { return problem = "今いる場所がわかりません。地図をタップして、スタートを置いてください" }
+        // 「別の案」は、今のルートと同じ地点から作る
+        guard let start = startsHere && !another ? here : draft.points.first ?? here else {
+            return problem = "現在地がわかりません。スタートを「地図で選ぶ」にして、地図をタップしてください"
+        }
+        let wish = wish.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 希望に「5km」や「30分」と書いてあれば、選んだ長さもそれに合わせる
+        if !another, let written = CoursePlanner.target(in: wish) { length.target = written }
+        let distance = min(42_195, max(500, length.distanceM))
         making = Task {
             defer { if !Task.isCancelled { making = nil } }
             do {
                 if another { variant += 1 } else {
                     variant = 0
-                    let new = CourseAI.problem == nil ? try await CourseMaker.request(for: wish, from: start, goal: goal) : CourseMaker.Request(distanceM: distanceM)
+                    let new = wish.isEmpty || CourseAI.problem != nil ? CourseMaker.Request(distanceM: distance)
+                        : try await CourseMaker.request(for: wish, distanceM: distance, from: start)
                     guard !Task.isCancelled else { return }
                     request = new
                     name = new.name
