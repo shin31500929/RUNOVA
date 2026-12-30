@@ -62,7 +62,7 @@ struct AccountDeletionView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                    Text("ヘルスケアに保存されたワークアウトは削除されません。")
+                    Text("ヘルスケアに保存されたワークアウトとルートは削除されません。")
                 }
             }
         }
