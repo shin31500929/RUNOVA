@@ -230,6 +230,40 @@ public actor APIClient {
         do { _ = try await authorized("DELETE", path, as: userID) } catch APIError.rejected(code: "not_found") {}
     }
 
+    // MARK: タイムラインとフォロー
+
+    /// 自分とフォロー中の人の走行を、新しい順に 1 ページ分返す
+    public func timeline(after cursor: String? = nil, as userID: UUID) async throws -> TimelinePage {
+        try decode(await authorized("GET", "timeline", query: cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [], as: userID))
+    }
+
+    public func avatar(of person: UUID, as userID: UUID) async throws -> Data { try await authorized("GET", "\(path(person))/avatar", as: userID) }
+
+    /// 表示名に text を含む、自分以外の利用者
+    public func searchUsers(_ text: String, as userID: UUID) async throws -> [Person] {
+        struct Page: Decodable { let items: [Person] }
+        let page: Page = try decode(await authorized("GET", "users", query: [URLQueryItem(name: "q", value: text)], as: userID))
+        return page.items
+    }
+
+    public func follows(as userID: UUID) async throws -> Follows { try decode(await authorized("GET", "me/follows", as: userID)) }
+
+    /// フォローを申請する。相手が承認するまで、その人の走行は見えない
+    public func follow(_ person: UUID, as userID: UUID) async throws { _ = try await authorized("PUT", "\(path(person))/follow", as: userID) }
+    public func unfollow(_ person: UUID, as userID: UUID) async throws { _ = try await authorized("DELETE", "\(path(person))/follow", as: userID) }
+
+    /// 相手が先に申請を取り消していても、成功とみなす
+    public func approveFollower(_ person: UUID, as userID: UUID) async throws {
+        do { _ = try await authorized("PUT", "me/followers/\(person.uuidString.lowercased())", as: userID) } catch APIError.rejected(code: "not_found") {}
+    }
+
+    /// 申請を断るか、フォロワーを外す
+    public func removeFollower(_ person: UUID, as userID: UUID) async throws {
+        _ = try await authorized("DELETE", "me/followers/\(person.uuidString.lowercased())", as: userID)
+    }
+
+    private func path(_ person: UUID) -> String { "users/\(person.uuidString.lowercased())" }
+
     // MARK: 通信
 
     private func authorized(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable & Sendable)? = nil, as userID: UUID? = nil) async throws -> Data {

@@ -1,62 +1,22 @@
 import RunCore
 import SwiftUI
 
+/// カウントダウンから保存まで。タブの上に重ねて出し、終わると RootView が閉じる
 struct RecordView: View {
     let recorder: RunRecorder
-    @Environment(\.dismiss) private var dismiss
-    @State private var goal: Goal
     @State private var confirmsFinish = false
 
-    init(recorder: RunRecorder, defaultPaceS: Int?) {
-        self.recorder = recorder
-        _goal = State(initialValue: GoalPicker.initialGoal(defaultPaceS: defaultPaceS))
-    }
-
     var body: some View {
-        NavigationStack {
-            Group {
-                switch recorder.phase {
-                case .idle: setup
-                case .countdown(let second):
-                    VStack(spacing: 40) {
-                        Text("\(second)").font(.system(size: 180, weight: .bold, design: .rounded))
-                        Button("やめる", role: .cancel) { recorder.cancelCountdown() }.controlSize(.large)
-                    }
-                case .recording: recording
-                case .saving: ProgressView("保存しています")
-                }
+        switch recorder.phase {
+        case .idle: Color.clear // 閉じる途中
+        case .countdown(let second):
+            VStack(spacing: 40) {
+                Text("\(second)").font(.system(size: 180, weight: .bold, design: .rounded))
+                Button("やめる", role: .cancel) { recorder.cancelCountdown() }.controlSize(.large)
             }
-            .toolbar {
-                if recorder.phase == .idle { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
-            }
+        case .recording: recording
+        case .saving: ProgressView("保存しています")
         }
-        .onChange(of: recorder.phase) { old, new in
-            // 保存は一瞬で終わり、saving を経ずに変わって見えることがある
-            if old == .recording || old == .saving, new == .idle { dismiss() }
-        }
-    }
-
-    private var setup: some View {
-        Form {
-            Section("目標") { GoalPicker(goal: $goal) }
-            Section {
-                Button {
-                    GoalPicker.remember(goal)
-                    recorder.start(goal: goal)
-                } label: {
-                    Label("スタート", systemImage: "figure.run").font(.headline).frame(maxWidth: .infinity)
-                }
-                .disabled(!recorder.canStart)
-            } footer: {
-                if recorder.authorization == .denied || recorder.authorization == .restricted {
-                    Text("走るには、設定アプリで位置情報を許可してください")
-                } else if recorder.storageFailed {
-                    Text("端末に保存できません。空き容量を確認してください")
-                }
-            }
-        }
-        .navigationTitle("走る")
-        .task { await recorder.requestPermissions() }
     }
 
     @ViewBuilder private var recording: some View {

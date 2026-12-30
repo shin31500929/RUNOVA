@@ -81,6 +81,14 @@ func New(st *store.Store, ids IDTokenVerifier, access *auth.AccessTokens, log *s
 	authed.DELETE("/runs/:run_id", s.handle(s.deleteRun))
 	authed.DELETE("/runs/:run_id/gps", s.handle(s.deleteRunGPS))
 	authed.GET("/stats", s.handle(s.getStats))
+	authed.GET("/timeline", s.handle(s.getTimeline))
+	authed.GET("/me/follows", s.handle(s.getFollows))
+	authed.PUT("/me/followers/:user_id", s.handle(s.approveFollower))
+	authed.DELETE("/me/followers/:user_id", s.handle(s.removeFollower))
+	authed.GET("/users", s.handle(s.searchUsers))
+	authed.PUT("/users/:user_id/follow", s.handle(s.follow))
+	authed.DELETE("/users/:user_id/follow", s.handle(s.unfollow))
+	authed.GET("/users/:user_id/avatar", s.handle(s.getUserAvatar))
 	return r
 }
 

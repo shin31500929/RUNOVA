@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/shin31500929/RUNOVA/server/internal/run"
 	"github.com/shin31500929/RUNOVA/server/internal/store"
@@ -21,7 +22,11 @@ const (
 )
 
 func (s *Server) getAvatar(c *gin.Context) error {
-	avatar, err := s.store.Avatar(c.Request.Context(), identity(c).UserID)
+	return s.sendAvatar(c, identity(c).UserID)
+}
+
+func (s *Server) sendAvatar(c *gin.Context, userID uuid.UUID) error {
+	avatar, err := s.store.Avatar(c.Request.Context(), userID)
 	if err != nil {
 		return err
 	}
