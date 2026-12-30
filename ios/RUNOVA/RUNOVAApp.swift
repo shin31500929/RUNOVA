@@ -8,23 +8,27 @@ struct RUNOVAApp: App {
     @State private var recorder: RunRecorder
     @State private var showsSplash: Bool
     private let sync: ServerSync?
+    private let health: HealthExport
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let store: RunStore
         do { store = try RunStore(directory: .runs) } catch { fatalError("保存先を作れません: \(error)") }
         let library = RunLibrary(store: store), recorder = RunRecorder(store: store), sync = ServerSync.make(store: store)
+        let health = HealthExport(store: store)
         library.onImport = { sync?.sync() }
         library.onDelete = { sync?.sync() }
         sync?.onForget = { [weak library] in library?.deleteFromWatch($0) }
         library.sendToWatch(WatchContext(defaultPaceS: sync?.defaultTargetPaceS))
         sync?.onDefaultPaceChange = { [weak library] in library?.sendToWatch(WatchContext(defaultPaceS: $0)) }
         sync?.onChange = { [weak library] in library?.reload() }
-        recorder.onFinish = { [weak library] _ in
+        recorder.onFinish = { [weak library] id in
+            health.add(id)
             library?.reload()
             sync?.sync()
         }
         self.sync = sync
+        self.health = health
         _library = State(initialValue: library)
         _recorder = State(initialValue: recorder)
         // 走行中に終了してしまったときは、待たせずに再開できるようにする
@@ -43,7 +47,11 @@ struct RUNOVAApp: App {
             }
             .animation(.easeOut(duration: 0.25), value: asksForLogin)
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { sync?.sync() } }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            sync?.sync()
+            health.savePending()
+        }
     }
 
     /// 送信先のないビルドでは求めない。走行中に終了してしまった記録は、ログインが切れていても先に再開か保存ができる
