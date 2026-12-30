@@ -309,6 +309,86 @@ func heartRateIsSentOnlyWithCurrentConsent(consent: String, isSent: Bool) async 
     #expect(store.all().map(\.header.id) == [ids[1]] && !store.isSynced(ids[0]))
 }
 
+// MARK: 復元
+
+/// 一覧を 2 件ずつ返す、記録の入ったサーバー
+private final class FakeRuns: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+    let ids: [UUID]
+    init(_ count: Int) { ids = (0..<count).map { _ in UUID() } }
+    func takeLog() -> [String] { lock.withLock { defer { log = [] }; return log } }
+
+    func reply(_ request: URLRequest) -> (Int, String)? {
+        let path = request.url!.path
+        guard request.httpMethod == "GET" else { Issue.record("送ってはいけない"); return nil }
+        if path.hasSuffix("/runs") {
+            let from = query(request.url!)["cursor"].flatMap(Int.init) ?? 0, next = from + 2 < ids.count ? "\"\(from + 2)\"" : "null"
+            lock.withLock { log.append("list \(from)") }
+            return (200, #"{"items":[\#(ids[from..<min(from + 2, ids.count)].map { #"{"id":"\#($0)"}"# }.joined(separator: ","))],"next_cursor":\#(next)}"#)
+        }
+        guard let index = ids.firstIndex(where: { path.contains($0.uuidString.lowercased()) }) else { return (404, #"{"code":"not_found"}"#) }
+        if path.hasSuffix("/series") {
+            return (200, #"{"gps":[{"elapsed_ms":[0,1000],"lat":[35,35.1],"lon":[139,139],"altitude_m":[0,0],"accuracy_m":[5,5]}],"cadence":null,"heart_rate":null}"#)
+        }
+        lock.withLock { log.append("get \(index)") }
+        return (200, #"""
+        {"id":"\#(ids[index])","revision":2,"primary_device":"watch","started_at":"2026-09-2\#(9 - index)T14:13:20.12Z","ended_at":"2026-09-2\#(9 - index)T14:20:00.12Z",
+        "time_zone":"Asia/Tokyo","distance_m":1000,"moving_ms":360000,"goal":{"type":"duration","duration_s":300,"target_pace_s":360},
+        "splits":[{"split_no":1,"distance_m":1000,"moving_ms":360000,"is_valid":true}],"gps_deleted_at":\#(index == 0 ? #""2026-10-01T00:00:00Z""# : "null")}
+        """#)
+    }
+}
+
+@Test func missingRunsAreRestoredOnce() async throws {
+    let server = FakeRuns(5), store = try makeStore([]), user = valid.userID
+    let client = Stub.client(logins: MemoryLogins(valid), server.reply)
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(await restoreRuns(store: store, client: client) == .done)
+    #expect(server.takeLog() == ["list 0", "get 0", "get 1", "list 2", "get 2", "get 3", "list 4", "get 4"])
+    #expect(store.visible().map(\.header.id) == server.ids && store.visible().allSatisfy { $0.distanceM == 1000 && $0.movingMs == 360_000 })
+    #expect(server.ids.map { store.load($0)!.isRouteDeleted } == [true, false, false, false, false])
+    #expect(store.load(server.ids[0])!.segments.isEmpty && store.load(server.ids[1])!.segments[0].map(\.lat) == [35, 35.1])
+    #expect(store.pendingRouteDeletions(for: user).isEmpty)
+
+    // 2 回目は新しい方だけを確かめ、端末で消した記録は戻さない。戻した記録を送り直さない
+    try store.delete(server.ids[1])
+    #expect(await restoreRuns(store: store, client: client) == .done)
+    #expect(server.takeLog() == ["list 0"] && store.visible().count == 4)
+    try store.confirmDeletion(server.ids[1])
+    #expect(await syncPendingRuns(store: store, client: client) == .done)
+    #expect(await restoreRuns(store: store, client: client) == .done)
+    #expect(store.visible().count == 4)
+}
+
+@Test func interruptedRestorationContinues() async throws {
+    let server = FakeRuns(5), store = try makeStore([]), logins = MemoryLogins(valid)
+    try store.claimRuns(for: valid.userID)
+    try store.setRestorationComplete(true, for: valid.userID) // 前に終えた後、古いバックアップから端末を戻した
+    let failing = Stub.client(logins: logins) { request in
+        server.ids[2...].contains { request.url!.path.contains($0.uuidString.lowercased()) } ? nil : server.reply(request)
+    }
+    #expect(await restoreRuns(store: store, client: failing) == .retryLater)
+    #expect(store.visible().map(\.header.id) == Array(server.ids[..<2]) && !store.isRestorationComplete(for: valid.userID))
+
+    let oneBroken = Stub.client(logins: logins) { request in
+        request.url!.path.contains(server.ids[2].uuidString.lowercased()) ? (500, "{}") : server.reply(request)
+    }
+    #expect(await restoreRuns(store: store, client: oneBroken) == .retryLater)
+    #expect(store.visible().count == 4)
+    #expect(await restoreRuns(store: store, client: Stub.client(logins: logins, server.reply)) == .done)
+    #expect(store.visible().map(\.header.id) == server.ids && store.isRestorationComplete(for: valid.userID))
+}
+
+@Test func runDeletedElsewhereIsSkipped() async throws {
+    let server = FakeRuns(3), store = try makeStore([])
+    let client = Stub.client(logins: MemoryLogins(valid)) { request in
+        request.url!.path.contains(server.ids[1].uuidString.lowercased()) ? (404, #"{"code":"not_found"}"#) : server.reply(request)
+    }
+    #expect(await restoreRuns(store: store, client: client) == .done)
+    #expect(store.all().map(\.header.id) == [server.ids[0], server.ids[2]])
+}
+
 // MARK: Google ログイン
 
 private func query(_ url: URL) -> [String: String] {
@@ -451,6 +531,42 @@ struct ServerTests {
             #expect(abs((detail["distance_m"] as! Double) - local.distanceM) < 0.01 && detail["gps_deleted_at"] is String)
             #expect((detail["score"] as? [String: Any])?["total"] as? Int == local.score?.total && local.score != nil)
         }
+    }
+
+    @Test func reinstalledAppGetsItsRunsBack() async throws {
+        let old = try makeStore([run(), run(3600, device: .iphone, meters: 300, zone: "GMT"), run(7200)] + (3..<105).map { run(Double($0) * 3600, meters: 20) })
+        let (client, logins) = try await login(), user = client.userID!
+        try await client.grantHeartRateConsent(as: user)
+        let removed = old.all().last!.header.id
+        try old.deleteRoute(removed)
+        #expect(await syncPendingRuns(store: old, client: client) == .done)
+
+        let new = try makeStore([]), fresh = APIClient(baseURL: server!, logins: logins)
+        #expect(await syncPendingRuns(store: new, client: fresh) == .done)
+        #expect(await restoreRuns(store: new, client: fresh) == .done)
+        let before = old.all(), after = new.all()
+        #expect(after.count == 105 && after.map(\.header.id) == before.map(\.header.id))
+        for (a, b) in zip(after, before) {
+            #expect(a.header.device == b.header.device && a.header.goal == b.header.goal && a.header.timeZone == b.header.timeZone)
+            #expect(abs(a.header.startedAt.timeIntervalSince(b.header.startedAt)) < 0.001 && abs(a.endedAt.timeIntervalSince(b.endedAt)) < 0.001)
+            #expect(a.distanceM == b.distanceM && a.movingMs == b.movingMs && a.goalReached == b.goalReached)
+            #expect(a.score?.total == b.score?.total && a.splits.map(\.number) == b.splits.map(\.number))
+            #expect(zip(a.splits, b.splits).allSatisfy { $0.distanceM == $1.distanceM && abs($0.movingMs - $1.movingMs) <= 1 && $0.isValid == $1.isValid })
+            #expect(a.segments == b.segments && a.isRouteDeleted == b.isRouteDeleted)
+            #expect(a.heartRates.map(\.bpm) == b.heartRates.map(\.bpm) && a.heartRates.map(\.ms) == b.heartRates.map(\.ms))
+            #expect(a.cadences.map(\.spm) == b.cadences.map(\.spm))
+        }
+        #expect(new.load(removed)!.isRouteDeleted)
+
+        // 戻した記録は送り直さない。同意し直したときは、心拍数を送り直せる
+        #expect(await syncPendingRuns(store: new, client: fresh) == .done)
+        #expect(after.allSatisfy { new.serverCopy(of: $0.header.id)?.revision == 1 })
+        try await fresh.revokeHeartRateConsent(as: user)
+        try await fresh.grantHeartRateConsent(as: user)
+        #expect(await syncPendingRuns(store: new, client: fresh) == .done)
+        let path = "runs/\(before[104 - 2].header.id.uuidString.lowercased())"
+        #expect(try await get(path, logins)["revision"] as? Int == 2)
+        #expect(!(try await get(path + "/series", logins)["heart_rate"] is NSNull))
     }
 
     @Test func deletedAccountCanStartOver() async throws {

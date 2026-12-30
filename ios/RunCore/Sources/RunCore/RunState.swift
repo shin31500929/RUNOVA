@@ -6,6 +6,11 @@ public struct Split: Codable, Hashable, Sendable {
     public var movingMs: Double
     /// GPS が長く欠けた区間は false。スコアには使わない
     public var isValid: Bool
+
+    public init(number: Int, distanceM: Double, movingMs: Double, isValid: Bool) {
+        (self.number, self.distanceM, self.movingMs, self.isValid) = (number, distanceM, movingMs, isValid)
+    }
+
     public var paceS: Double { movingMs / distanceM }
 }
 
@@ -39,6 +44,7 @@ public struct RunState: Sendable {
     /// to が nil なら停止中。停止したまま終えた場合も nil のまま
     public private(set) var pauses: [(from: Int, to: Int?)] = []
     private var routeSummary: RouteSummary?
+    private var restored: RestoredResult?
     private var anchor: Fix?
     private var lastUsable: Fix?
     private var lastSeenMs = 0
@@ -63,6 +69,8 @@ public struct RunState: Sendable {
     public var isPaused: Bool { pauses.last.map { $0.to == nil } ?? false }
     public var isFinished: Bool { endMs != nil }
     public var isRouteDeleted: Bool { routeSummary != nil }
+    /// サーバーから戻した記録。計測の診断に使う値は残っていない
+    public var isRestored: Bool { restored != nil }
     public var endedAt: Date { header.startedAt.addingTimeInterval(Double(endMs ?? lastMs) / 1000) }
 
     public mutating func apply(_ event: Event) {
@@ -72,7 +80,11 @@ public struct RunState: Sendable {
         case .routeDeleted(let summary):
             routeSummary = summary
             distanceM = summary.distanceM
-        case .fix(let fix): if routeSummary == nil { add(fix) }
+        case .restored(let result):
+            restored = result
+            distanceM = result.distanceM
+            segments = result.segments
+        case .fix(let fix): if routeSummary == nil, restored == nil { add(fix) }
         case .heartRate(let ms, let bpm):
             if (20...250).contains(bpm), ms >= heartRates.last?.ms ?? 0 { heartRates.append((ms, bpm)) }
         case .cadence(let ms, let spm):
@@ -99,7 +111,7 @@ public struct RunState: Sendable {
         return pauses.reduce(end) { $0 - max(0, min($1.to ?? end, end) - $1.from) }
     }
 
-    public var movingMs: Int { movingMs(at: endMs ?? lastMs) }
+    public var movingMs: Int { restored?.movingMs ?? movingMs(at: endMs ?? lastMs) }
     public var averagePaceS: Double? { distanceM > 0 ? Double(movingMs) / distanceM : nil }
     public var goalReached: Bool { header.goal.progress(distanceM: distanceM, movingMs: movingMs) >= 1 }
 
@@ -121,7 +133,7 @@ public struct RunState: Sendable {
 
     /// 500m ごとの区間。最後の 100m 未満は直前の区間に含める。
     public var splits: [Split] {
-        if let routeSummary { return routeSummary.splits }
+        if let splits = routeSummary?.splits ?? restored?.splits { return splits }
         let rest = distanceM - Double(closedSplits.count) * Self.splitM
         let restMs = Double(movingMs) - splitStartMovingMs
         var all = closedSplits

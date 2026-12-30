@@ -155,13 +155,16 @@ public struct RunStore: Sendable {
         for event in Self.events(data) {
             switch event {
             case .start, .fix, .routeDeleted, .end: continue
+            case .restored(var result):
+                result.segments = []
+                events.append(.restored(result))
             default: events.append(event)
             }
         }
         events.append(.end(ms: run.endMs!))
-        let encoder = JSONEncoder(), new = try events.reduce(into: Data()) { $0 += try encoder.encode($1) + [UInt8(ascii: "\n")] }
+        let new = try Self.data(events)
         // 消した位置は戻せないため、結果が変わらないことを確かめてから置き換える
-        guard let check = Self.read(new), check.isRouteDeleted, check.header == run.header, check.distanceM == run.distanceM, check.movingMs == run.movingMs,
+        guard let check = Self.read(new), check.isRouteDeleted, check.segments.isEmpty, check.header == run.header, check.distanceM == run.distanceM, check.movingMs == run.movingMs,
               check.endMs == run.endMs, check.splits == run.splits, check.score == run.score else { throw DeletionError.unreadable }
         // 先に印を付け、途中で落ちてもサーバーへの削除を忘れない
         try Data().write(to: mark(id, "route-deletion"))
@@ -182,6 +185,33 @@ public struct RunStore: Sendable {
         for kind in kinds {
             do { try FileManager.default.removeItem(at: mark(id, kind)) } catch CocoaError.fileNoSuchFile {}
         }
+    }
+
+    // MARK: サーバーからの復元
+
+    /// 端末にあるか、端末で消した記録。サーバーから戻さない
+    public func isKnown(_ id: UUID) -> Bool { isDeleted(id) || FileManager.default.fileExists(atPath: url(for: id).path) }
+
+    /// サーバーから取得した記録を、送信済みの記録として保存する。端末にある記録や、端末で消した記録は変えない。
+    public func restore(_ events: [Event], owner user: UUID, as copy: ServerCopy) throws {
+        let data = try Self.data(events)
+        guard let run = Self.read(data), run.isFinished else { throw ImportError.invalidFile }
+        let id = run.header.id
+        guard !isKnown(id) else { return }
+        // 途中で落ちても、持ち主のない記録や未送信の記録に見えないよう、本体は最後に書く
+        try Data(user.uuidString.utf8).write(to: mark(id, "owner"), options: .atomic)
+        try markSynced(id, as: copy)
+        try data.write(to: url(for: id), options: .atomic)
+    }
+
+    private func restorationMark(_ user: UUID) -> URL { directory.appending(path: "restored-\(user.uuidString)") }
+
+    /// サーバーの記録をすべて確かめ終えたことがあり、その後に戻しかけの記録もない
+    public func isRestorationComplete(for user: UUID) -> Bool { FileManager.default.fileExists(atPath: restorationMark(user).path) }
+
+    public func setRestorationComplete(_ isComplete: Bool, for user: UUID) throws {
+        if isComplete { return try Data().write(to: restorationMark(user)) }
+        do { try FileManager.default.removeItem(at: restorationMark(user)) } catch CocoaError.fileNoSuchFile {}
     }
 
     // MARK: 持ち主
@@ -219,6 +249,7 @@ public struct RunStore: Sendable {
                 try removeFiles(of: id, kinds: ["synced", "rejected", "route-deletion", "owner"])
             } catch { failure = error }
         }
+        do { try setRestorationComplete(false, for: user) } catch { failure = error }
         if lastUser == user {
             do { try FileManager.default.removeItem(at: directory.appending(path: "last-user")) } catch { failure = error }
         }
@@ -275,6 +306,11 @@ public struct RunStore: Sendable {
     }
 
     private static func read(_ data: Data) -> RunState? { RunState(events: events(data)) }
+
+    private static func data(_ events: [Event]) throws -> Data {
+        let encoder = JSONEncoder()
+        return try events.reduce(into: Data()) { $0 += try encoder.encode($1) + [UInt8(ascii: "\n")] }
+    }
 
     private static func events(_ data: Data) -> some Sequence<Event> {
         let decoder = JSONDecoder()

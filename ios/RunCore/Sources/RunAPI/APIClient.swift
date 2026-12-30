@@ -164,6 +164,30 @@ public actor APIClient {
         return ServerCopy(revision: revision, heartRateConsent: consent?.grantedAt)
     }
 
+    /// 新しい順に 1 ページ分の走行 ID を返す。next が nil なら続きはない
+    func runIDs(after cursor: String? = nil, as userID: UUID) async throws -> (ids: [UUID], next: String?) {
+        struct Page: Decodable {
+            struct Item: Decodable { let id: UUID }
+            let items: [Item]
+            let nextCursor: String?
+        }
+        let query = [URLQueryItem(name: "limit", value: "100")] + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+        let page: Page = try decode(await authorized("GET", "runs", query: query, as: userID))
+        return (page.items.map(\.id), page.nextCursor)
+    }
+
+    /// サーバーに保存された記録。もう消えていれば nil
+    func download(_ id: UUID, as userID: UUID) async throws -> RunDownload? {
+        let path = "runs/\(id.uuidString.lowercased())"
+        do {
+            // GPS ログを消した印を見落とさないよう、詳細を後に取得する
+            let series: RunDownload.Series = try decode(await authorized("GET", "\(path)/series", as: userID))
+            return RunDownload(detail: try decode(await authorized("GET", path, as: userID)), series: series)
+        } catch APIError.rejected(code: "not_found") {
+            return nil
+        }
+    }
+
     /// 記録全体を消す。サーバーにもともとない場合も成功とみなす。
     public func deleteRun(_ id: UUID, as userID: UUID) async throws { try await delete("runs/\(id.uuidString.lowercased())", as: userID) }
 
@@ -176,15 +200,15 @@ public actor APIClient {
 
     // MARK: 通信
 
-    private func authorized(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil, as userID: UUID? = nil) async throws -> Data {
+    private func authorized(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable & Sendable)? = nil, as userID: UUID? = nil) async throws -> Data {
         guard var login = store.load(), userID == nil || login.userID == userID else { throw APIError.loginRequired }
         if login.tokens.accessTokenExpiresAt < Date().addingTimeInterval(30) { login = try await refresh(login) }
         do {
-            return try await send(method, path, body: body, token: login.tokens.accessToken)
+            return try await send(method, path, query: query, body: body, token: login.tokens.accessToken)
         } catch APIError.rejected(code: "invalid_token") {
             // 端末の時計がずれていると、期限切れに気づけない
             do {
-                return try await send(method, path, body: body, token: refresh(login).tokens.accessToken)
+                return try await send(method, path, query: query, body: body, token: refresh(login).tokens.accessToken)
             } catch APIError.rejected(code: "invalid_token") {
                 throw APIError.temporary // 交換した直後に断られるのは、記録ではなくサーバー側の問題
             }
@@ -227,8 +251,9 @@ public actor APIClient {
         if store.load() == login { try store.save(nil) }
     }
 
-    private func send(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil, token: String? = nil) async throws -> Data {
-        var request = URLRequest(url: baseURL.appending(path: path), timeoutInterval: 60)
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable & Sendable)? = nil, token: String? = nil) async throws -> Data {
+        let url = baseURL.appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: 60)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {

@@ -314,3 +314,33 @@ private func savedRun(in store: RunStore) throws -> UUID {
     }
     #expect(WatchContext([:]) == nil)
 }
+
+@Test func restoredRunKeepsTheServerResult() throws {
+    let store = try temporaryStore(), header = header(), user = UUID(), id = header.id
+    // 位置から計算し直すと違う値になる結果。時間は一時停止を除いたもの
+    let splits = [1, 2].map { Split(number: $0, distanceM: 600, movingMs: 216_000, isValid: true) }
+    let segments = [0, 1].map { n in [0, 1].map { Fix(ms: n * 300_000 + $0 * 1000, lat: 35, lon: 139.7, alt: 0, acc: 5) } }
+    let events: [Event] = [.start(header), .restored(RestoredResult(distanceM: 1200, movingMs: 432_000, splits: splits, segments: segments)),
+                           .heartRate(ms: 1000, bpm: 150), .cadence(ms: 1000, spm: 170), .end(ms: 500_000)]
+    let copy = ServerCopy(revision: 3, heartRateConsent: start)
+    #expect(throws: RunStore.ImportError.self) { try store.restore(events.dropLast(), owner: user, as: copy) }
+    #expect(!store.isKnown(id))
+    try store.restore(events, owner: user, as: copy)
+    let run = try #require(store.load(id))
+    #expect(run.isRestored && run.distanceM == 1200 && run.movingMs == 432_000 && run.splits == splits && run.segments == segments)
+    #expect(run.score?.total == 98 && run.endedAt == start.addingTimeInterval(500) && !run.goalReached)
+    #expect(store.owner(of: id) == user && store.serverCopy(of: id) == copy && store.unsynced().isEmpty && store.unfinished() == nil)
+
+    // 戻した記録でも、位置だけを消せる
+    try store.deleteRoute(id)
+    let after = try #require(store.load(id))
+    #expect(after.isRouteDeleted && after.segments.isEmpty && after.movingMs == run.movingMs && after.splits == splits && after.score == run.score)
+    #expect(try !String(contentsOf: store.url(for: id), encoding: .utf8).contains("139.7"))
+
+    // 端末にある記録と、端末で消した記録には書かない
+    try store.restore(events, owner: user, as: copy)
+    #expect(store.load(id)?.segments.isEmpty == true)
+    try store.delete(id)
+    try store.restore(events, owner: user, as: copy)
+    #expect(store.load(id) == nil)
+}
