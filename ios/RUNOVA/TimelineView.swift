@@ -26,7 +26,7 @@ private struct TimelineList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 28) {
+            LazyVStack(spacing: 36) {
                 if social.timelineFailed, !social.posts.isEmpty {
                     Label("新しい投稿を読み込めませんでした", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -81,53 +81,34 @@ private struct PostCard: View {
                 RemoteAvatar(id: post.user.id, version: post.user.avatarUrl, size: 36, social: social)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(post.user.displayName).font(.subheadline.bold()).lineLimit(1)
-                    Text(date).font(.caption).foregroundStyle(.secondary)
+                    Text(post.startedAt.runDate(in: post.timeZone)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal)
             Color(.splashBackground)
-                .aspectRatio(outline == nil ? 2 : 1, contentMode: .fit)
+                .aspectRatio(outline == nil ? 2.5 : 1.25, contentMode: .fit)
                 .overlay {
                     if let outline {
-                        outline.stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                            .padding(.horizontal, 56).padding(.top, 32).padding(.bottom, 88)
+                        outline.stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                            .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 72)
                     }
                 }
                 .overlay(alignment: .bottomLeading) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(Format.km(post.distanceM)).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                        Text("km").font(.headline)
-                    }
-                    .foregroundStyle(.white)
-                    .padding()
+                    Distance(meters: post.distanceM, size: .largeTitle).foregroundStyle(.white).padding()
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .clipShape(.rect(cornerRadius: 20))
             HStack(spacing: 28) {
-                figure("時間", Format.duration(ms: post.movingMs))
-                figure("平均ペース", "\(Format.pace(post.avgPaceS)) /km")
-                if let score = post.scoreTotal { figure("スコア", "\(score)点") }
+                Figure(name: "時間", value: Format.duration(ms: post.movingMs))
+                Figure(name: "平均ペース", value: "\(Format.pace(post.avgPaceS)) /km")
+                if let score = post.scoreTotal { Figure(name: "スコア", value: "\(score)点") }
             }
-            .padding(.horizontal)
         }
+        .padding(.horizontal)
         .accessibilityElement(children: .combine)
-    }
-
-    /// 走った土地の時刻
-    private var date: String {
-        var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
-        style.timeZone = TimeZone(identifier: post.timeZone) ?? .current
-        return post.startedAt.formatted(style)
     }
 
     private var outline: RouteOutline? {
         post.route.flatMap { RouteOutline($0.map { $0.filter { $0.count == 2 }.map { ($0[0], $0[1]) } }) }
-    }
-
-    private func figure(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.headline.monospacedDigit())
-            Text(name).font(.caption).foregroundStyle(.secondary)
-        }
     }
 }
 
