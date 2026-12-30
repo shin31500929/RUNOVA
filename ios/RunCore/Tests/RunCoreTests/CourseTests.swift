@@ -7,8 +7,10 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 
 @Test func draftJoinsPointsWithRoadsOrLines() throws {
     var draft = CourseDraft()
-    #expect(draft.add(north(0), searchesRoad: true) == nil && draft.points.count == 1 && !draft.canSave)
-    let first = try #require(draft.add(north(300), searchesRoad: true))
+    let begun = draft.add(north(0), searchesRoad: true)
+    #expect(begun == nil && draft.points.count == 1 && !draft.canSave)
+    let added = draft.add(north(300), searchesRoad: true)
+    let first = try #require(added)
     #expect(first.from == north(0) && draft.isSearching && !draft.canSave)
     #expect(abs(draft.distanceM - 300) < 0.1) // 見つかるまでは直線
 
@@ -18,9 +20,11 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 
     draft.add(north(400), searchesRoad: false)
     #expect(abs(draft.distanceM - 600) < 0.1 && draft.canSave && !draft.isLoop)
-    #expect(draft.add(north(400), searchesRoad: false) == nil) // 同じ地点は足さない
+    let repeated = draft.add(north(400), searchesRoad: false)
+    #expect(repeated == nil) // 同じ地点は足さない
 
-    let last = try #require(draft.add(north(0), searchesRoad: true))
+    let closing = draft.add(north(0), searchesRoad: true)
+    let last = try #require(closing)
     draft.resolve(last.id, road: nil)
     #expect(draft.isLoop && draft.hasMissingRoad && draft.canSave && abs(draft.distanceM - 1000) < 0.1)
 }
@@ -28,7 +32,8 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 @Test func draftUndoIgnoresLateRoads() throws {
     var draft = CourseDraft()
     draft.add(north(0), searchesRoad: true)
-    let leg = try #require(draft.add(north(300), searchesRoad: true))
+    let added = draft.add(north(300), searchesRoad: true)
+    let leg = try #require(added)
     draft.undo()
     draft.resolve(leg.id, road: [north(0), north(300)])
     #expect(draft.points == [north(0)] && draft.path.isEmpty && !draft.isSearching)
