@@ -15,7 +15,10 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
     #expect(abs(draft.distanceM - 300) < 0.1) // 見つかるまでは直線
 
     // 遠回りの道
+    draft.resolve(first.id, road: nil) // 待ちきれなかった
+    #expect(draft.canSave && draft.hasMissingRoad && abs(draft.distanceM - 300) < 0.1)
     draft.resolve(first.id, road: [north(0), north(-100), north(300)])
+    draft.resolve(first.id, road: nil) // 見つかった道は消さない
     #expect(abs(draft.distanceM - 500) < 0.1 && draft.canSave && !draft.hasMissingRoad)
 
     draft.add(north(400), searchesRoad: false)

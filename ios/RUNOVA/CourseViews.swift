@@ -134,7 +134,8 @@ struct CourseEditor: View {
             Map(position: $position) {
                 UserAnnotation()
                 CourseLine(path: draft.path)
-                ForEach(Array(draft.points.enumerated()), id: \.offset) { index, point in
+                // スタートに戻ったときは、重なる最後の地点を出さない
+                ForEach(Array((draft.isLoop ? draft.points.dropLast() : draft.points).enumerated()), id: \.offset) { index, point in
                     Annotation("", coordinate: point.location) {
                         Circle().fill(index == 0 ? .green : .white).stroke(index == 0 ? .white : .blue, lineWidth: 3).frame(width: 14, height: 14)
                             .accessibilityLabel(index == 0 ? "スタート" : "地点 \(index)")
@@ -161,9 +162,8 @@ struct CourseEditor: View {
                 Spacer()
                 Toggle("道に沿う", isOn: $followsRoads).toggleStyle(.button).buttonBorderShape(.capsule)
             }
-            if let hint {
-                Text(hint).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            // 地図の大きさが変わってタップがずれないよう、いつも同じ高さで出す
+            Text(hint).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 12) {
                 Button { draft.undo() } label: { Label("1つ戻す", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity) }
                     .disabled(draft.points.isEmpty)
@@ -180,11 +180,11 @@ struct CourseEditor: View {
         .background(.background)
     }
 
-    private var hint: String? {
+    private var hint: String {
         switch draft.points.count {
         case 0: "地図をタップして、スタート地点を置いてください"
         case 1: "次に通る場所を、順にタップしてください"
-        default: draft.hasMissingRoad ? "道が見つからなかったところは、直線で結んでいます" : nil
+        default: draft.hasMissingRoad ? "道が見つからなかったところは、直線で結んでいます" : "できあがったら、右上の「保存」を押してください"
         }
     }
 
@@ -193,6 +193,11 @@ struct CourseEditor: View {
     private func add(_ point: Coordinate) {
         guard let leg = draft.add(point, searchesRoad: followsRoads), followsRoads else { return }
         Task { draft.resolve(leg.id, road: await walkingRoad(from: leg.from, to: point)) }
+        // 電波が弱いと返事に 1 分以上かかることがある。その間、保存できないままにしない
+        Task {
+            try? await Task.sleep(for: .seconds(10))
+            draft.resolve(leg.id, road: nil)
+        }
     }
 
     private func save() {

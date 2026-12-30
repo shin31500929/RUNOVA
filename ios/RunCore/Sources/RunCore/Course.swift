@@ -75,13 +75,13 @@ public struct CourseDraft: Equatable, Sendable {
         return (leg.id, from)
     }
 
-    /// 道が見つからなければ nil を渡す。探している間に消した地点の結果は捨てる
+    /// 道が見つからないか、待ちきれなければ nil を渡す。その後で道が見つかれば、道に直す。消した地点の結果は捨てる
     public mutating func resolve(_ id: UUID, road: [Coordinate]?) {
         guard let index = legs.firstIndex(where: { $0.id == id }) else { return }
         if let road, road.count > 1 {
             legs[index].path = road
             legs[index].link = .road
-        } else {
+        } else if legs[index].link == .searching {
             legs[index].link = .noRoad
         }
     }
