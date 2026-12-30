@@ -102,7 +102,7 @@ private struct RunDetail: View {
                     Text("履歴と集計からも消えます。元に戻せません。\(serverNote)")
                 }
         } footer: {
-            if run.header.device == .watch { Text("ヘルスケアに保存されたワークアウトは、ここでは削除されません。") }
+            Text("ヘルスケアに保存されたワークアウトとルートは、ここでは削除されません。ヘルスケアアプリで削除できます。")
         }
     }
 

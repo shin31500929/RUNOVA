@@ -72,6 +72,8 @@ final class RunRecorder: NSObject {
         if authorization == .notDetermined { location.requestWhenInUseAuthorization() }
         #if os(watchOS)
         await workout.requestAuthorization()
+        #else
+        await HealthExport.requestAuthorization()
         #endif
     }
 
@@ -167,7 +169,7 @@ final class RunRecorder: NSObject {
     func recoverAfterCrash() async {
         if unfinished != nil { return await continueUnfinished() }
         // 記録は保存済みで、ワークアウトの終了だけが残っている
-        if phase == .idle, await workout.recover() { await workout.finish(at: Date(), pauses: []) }
+        if phase == .idle, await workout.recover() { await workout.finish(at: Date(), run: nil) }
     }
     #endif
 
@@ -188,10 +190,7 @@ final class RunRecorder: NSObject {
 
     private func close(endedAt: Date) async {
         #if os(watchOS)
-        await workout.finish(at: endedAt, pauses: state.map { run in
-            let date = { (ms: Int) in run.header.startedAt.addingTimeInterval(Double(ms) / 1000) }
-            return run.pauses.map { (date($0.from), $0.to.map(date)) }
-        } ?? [])
+        await workout.finish(at: endedAt, run: state)
         #endif
         // 最後の書き込みに失敗していたら、閉じる前にもう一度試す
         if storageFailed { flush(force: true) }

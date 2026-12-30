@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import RunCore
 
 /// HealthKit のワークアウト。バックグラウンドでの計測と心拍数の取得に使う。
 /// 使えない場合も、位置情報だけで記録を続けられるように失敗を外へ投げない。
@@ -23,8 +24,9 @@ final class WorkoutController: NSObject {
     func requestAuthorization() async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         let distance = HKQuantityType(.distanceWalkingRunning), energy = HKQuantityType(.activeEnergyBurned)
-        try? await health.requestAuthorization(toShare: [.workoutType(), distance, energy],
-                                               read: [HKQuantityType(.heartRate), distance, energy])
+        let workout = HKObjectType.workoutType(), route = HKSeriesType.workoutRoute()
+        try? await health.requestAuthorization(toShare: [workout, route, distance, energy],
+                                               read: [workout, route, HKQuantityType(.heartRate), distance, energy])
     }
 
     func prepare() {
@@ -60,30 +62,27 @@ final class WorkoutController: NSObject {
         if paused { setPaused(true) }
     }
 
-    func finish(at date: Date, pauses: [(from: Date, to: Date?)]) async {
+    /// run があれば、足りない一時停止とルートも保存する
+    func finish(at date: Date, run: RunState?) async {
         guard let session, let builder else { return }
         self.session = nil
         self.builder = nil
         session.end()
         do {
-            let missing = Self.missingEvents(pauses: pauses, recorded: builder.workoutEvents)
+            let missing = Self.missingEvents(expected: run?.workoutEvents ?? [], recorded: builder.workoutEvents)
             if !missing.isEmpty { try await builder.addWorkoutEvents(missing) }
             try await builder.endCollection(at: date)
-            _ = try await builder.finishWorkout()
+            if let workout = try await builder.finishWorkout(), let run { await health.saveRoute(of: run, to: workout) }
         } catch {
             builder.discardWorkout() // 書き込みを許可されていない。走行の記録は別に保存済み
         }
     }
 
     /// 異常終了から復元した後の一時停止と再開は、ワークアウトに記録されないことがある。その分を返す。
-    private static func missingEvents(pauses: [(from: Date, to: Date?)], recorded: [HKWorkoutEvent]) -> [HKWorkoutEvent] {
-        let expected = pauses.flatMap { pause in
-            [(HKWorkoutEventType.pause, pause.from)] + (pause.to.map { [(HKWorkoutEventType.resume, $0)] } ?? [])
+    private static func missingEvents(expected: [HKWorkoutEvent], recorded: [HKWorkoutEvent]) -> [HKWorkoutEvent] {
+        expected.filter { event in
+            !recorded.contains { $0.type == event.type && abs($0.dateInterval.start.timeIntervalSince(event.dateInterval.start)) < 3 }
         }
-        return expected.filter { type, date in
-            !recorded.contains { $0.type == type && abs($0.dateInterval.start.timeIntervalSince(date)) < 3 }
-        }
-        .map { HKWorkoutEvent(type: $0, dateInterval: DateInterval(start: $1, duration: 0), metadata: nil) }
     }
 
     func discard() {

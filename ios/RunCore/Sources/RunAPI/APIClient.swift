@@ -12,6 +12,8 @@ public struct Me: Decodable, Sendable {
     public let displayName: String
     public let defaultTargetPaceS: Int?
     public let heartRateConsent: HeartRateConsent?
+    /// 画像を変えるたびに変わる。画像がなければ nil
+    public let avatarUrl: String?
 
     public var profile: Profile { Profile(displayName: displayName, defaultTargetPaceS: defaultTargetPaceS) }
 }
@@ -60,6 +62,9 @@ public actor APIClient {
     /// 最後に確かめたプロフィール。古い状態での上書きは、同意と同じ方法で防ぐ
     private var knownProfile: (userID: UUID, profile: Profile)?
     private var profileChanges = 0
+    /// 最後に確かめた画像の版（avatar_url）。画像がなければ version が nil
+    private var knownAvatar: (userID: UUID, version: String?)?
+    private var avatarChanges = 0
 
     public init(baseURL: URL, logins: any LoginStore, session: URLSession = .shared) {
         self.baseURL = baseURL
@@ -84,10 +89,11 @@ public actor APIClient {
     }
 
     public func me(as userID: UUID? = nil) async throws -> Me {
-        let changes = consentChanges, profileChanges = profileChanges
+        let changes = consentChanges, profileChanges = profileChanges, avatarChanges = avatarChanges
         let me: Me = try decode(await authorized("GET", "me", as: userID))
         if changes == consentChanges { knownConsent = (me.id, me.heartRateConsent) }
         if profileChanges == self.profileChanges { knownProfile = (me.id, me.profile) }
+        if avatarChanges == self.avatarChanges { knownAvatar = (me.id, me.avatarUrl) }
         return me
     }
 
@@ -113,6 +119,32 @@ public actor APIClient {
         profileChanges += 1
         knownProfile = (userID, me.profile)
     }
+
+    // MARK: プロフィール画像
+
+    /// まだ確かめていなければ外側が nil、画像がなければ内側が nil
+    public func avatarVersion(of userID: UUID) -> String?? { knownAvatar.flatMap { $0.userID == userID ? .some($0.version) : nil } }
+
+    public func avatar(as userID: UUID) async throws -> Data { try await authorized("GET", "me/avatar", as: userID) }
+
+    /// jpeg が nil なら画像を消す
+    public func setAvatar(_ jpeg: Data?, as userID: UUID) async throws {
+        avatarChanges += 1
+        let changes = avatarChanges
+        var version: String?
+        if let jpeg {
+            let me: Me = try decode(await authorized("PUT", "me/avatar", body: JPEG(data: jpeg), as: userID))
+            version = me.avatarUrl
+        } else {
+            _ = try await authorized("DELETE", "me/avatar", as: userID)
+        }
+        guard changes == avatarChanges else { return }
+        avatarChanges += 1
+        knownAvatar = (userID, version)
+    }
+
+    /// JSON にせず、そのまま送る本文
+    private struct JPEG: Encodable { let data: Data }
 
     // MARK: 心拍数の同意
 
@@ -256,7 +288,10 @@ public actor APIClient {
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: 60)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        if let body {
+        if let jpeg = body as? JPEG {
+            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            request.httpBody = jpeg.data
+        } else if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try Self.encoder.encode(body)
         }

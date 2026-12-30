@@ -795,6 +795,8 @@ func TestDeleteAccount(t *testing.T) {
 	var runID string
 	for _, who := range []login{u, other} {
 		e.consent(who, "1")
+		st, got := e.send("PUT", "/v1/me/avatar", who.access, testImage(8, 8, true))
+		e.want(200, "", st, got)
 		for i := range 2 {
 			id := uuid.NewString()
 			st, got := e.json("PUT", "/v1/runs/"+id, who.access, sampleRun(1))
@@ -827,14 +829,14 @@ func TestDeleteAccount(t *testing.T) {
 	// 本人の行はどの表にも残らず、ほかの人の行は減らない
 	for table, want := range map[string]int{
 		"users": 1, "auth_identities": 1, "auth_sessions": 1, "heart_rate_consents": 1, "runs": 2, "run_splits": 6, "run_scores": 2,
-		"gps_segments": 2, "cadence_series": 2, "heart_rate_series": 2, "deleted_runs": 0,
+		"gps_segments": 2, "cadence_series": 2, "heart_rate_series": 2, "deleted_runs": 0, "user_avatars": 1,
 	} {
 		if n := e.count(`SELECT count(*) FROM ` + table); n != want {
 			t.Errorf("%s = %d, want %d", table, n, want)
 		}
 	}
 	// 新しい表を足したときに、上の確認から漏れないようにする
-	if n := e.count(`SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'spatial_ref_sys'`); n != 11 {
+	if n := e.count(`SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'spatial_ref_sys'`); n != 12 {
 		t.Errorf("表が%d個ある。上の一覧も更新すること", n)
 	}
 	for _, who := range []login{u, second} {
@@ -901,6 +903,8 @@ func TestDeleteAccountDuringOtherRequests(t *testing.T) {
 			},
 			func() (int, object) { return e.json("DELETE", "/v1/me/consents/heart-rate", u.access, nil) },
 			func() (int, object) { return e.json("PATCH", "/v1/me", u.access, object{"display_name": "x"}) },
+			func() (int, object) { return e.send("PUT", "/v1/me/avatar", u.access, testImage(8, 8, false)) },
+			func() (int, object) { return e.json("DELETE", "/v1/me/avatar", u.access, nil) },
 			func() (int, object) {
 				return e.json("POST", "/v1/auth/refresh", "", object{"refresh_token": u.refresh})
 			},

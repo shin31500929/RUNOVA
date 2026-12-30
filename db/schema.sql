@@ -8,10 +8,17 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE TABLE users (
   id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   display_name          text NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 50),
-  avatar_key            text,
+  avatar_key            text, -- 画像を変えるたびに変わる値。画像がなければ NULL
   default_target_pace_s integer CHECK (default_target_pace_s BETWEEN 120 AND 1800), -- 秒/km
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now()
+);
+
+-- プロフィール画像。変更したら db/upgrade.sql もそろえること
+CREATE TABLE user_avatars (
+  user_id      uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+  content_type text NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png')),
+  data         bytea NOT NULL CHECK (octet_length(data) BETWEEN 1 AND 2097152)
 );
 
 CREATE TABLE auth_identities (

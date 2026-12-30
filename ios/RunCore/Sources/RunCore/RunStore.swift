@@ -131,13 +131,21 @@ public struct RunStore: Sendable {
     public func markRejected(_ id: UUID) throws { try Data().write(to: mark(id, "rejected")) }
     public func isRejected(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "rejected").path) }
 
+    // MARK: ヘルスケア
+
+    /// この端末で走り終え、まだヘルスケアに保存していない。
+    /// 印のない記録（Watch から届いた記録や、この機能より前の記録）は保存の対象にしない
+    public func markHealthPending(_ id: UUID) throws { try Data().write(to: mark(id, "health-pending")) }
+    public func pendingHealth() -> [UUID] { ids(with: "health-pending").filter { !isDeleted($0) } }
+    public func confirmHealth(_ id: UUID) throws { try removeFiles(of: id, kinds: ["health-pending"]) }
+
     // MARK: 削除
 
     /// 記録を端末から消す。遅れて届いた分を受け付けないよう、走行 ID だけの印を残す。
     /// 持ち主のある記録では持ち主の印も残し、サーバーから消せたら confirmDeletion で消す。
     public func delete(_ id: UUID) throws {
         try Data().write(to: mark(id, "deleted"))
-        try removeFiles(of: id, kinds: ["jsonl", "synced", "rejected", "route-deletion"])
+        try removeFiles(of: id, kinds: ["jsonl", "synced", "rejected", "route-deletion", "health-pending"])
     }
 
     public func isDeleted(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id, "deleted").path) }

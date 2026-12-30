@@ -29,7 +29,7 @@ type Consent struct {
 type Me struct {
 	ID                 uuid.UUID `json:"id"`
 	DisplayName        string    `json:"display_name"`
-	AvatarURL          *string   `json:"avatar_url"` // 画像の保存先が決まるまでは常に null
+	AvatarURL          *string   `json:"avatar_url"` // 画像を変えるたびに変わる。画像がなければ null
 	DefaultTargetPaceS *int32    `json:"default_target_pace_s"`
 	Identities         []string  `json:"identities"`
 	HeartRateConsent   *Consent  `json:"heart_rate_consent"`
@@ -138,18 +138,21 @@ func (s *Store) Logout(ctx context.Context, sessionID uuid.UUID) error {
 }
 
 func (s *Store) Me(ctx context.Context, userID uuid.UUID) (me Me, err error) {
-	var version *string
+	var version, avatarKey *string
 	var granted *time.Time
 	err = s.db.QueryRow(ctx, `
-		SELECT u.id, u.display_name, u.default_target_pace_s,
+		SELECT u.id, u.display_name, u.avatar_key, u.default_target_pace_s,
 			ARRAY(SELECT provider FROM auth_identities WHERE user_id = u.id ORDER BY provider),
 			c.policy_version, c.granted_at
 		FROM users u
 		LEFT JOIN heart_rate_consents c ON c.user_id = u.id AND c.revoked_at IS NULL
 		WHERE u.id = $1`, userID).
-		Scan(&me.ID, &me.DisplayName, &me.DefaultTargetPaceS, &me.Identities, &version, &granted)
+		Scan(&me.ID, &me.DisplayName, &avatarKey, &me.DefaultTargetPaceS, &me.Identities, &version, &granted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return me, ErrSessionRevoked
+	}
+	if avatarKey != nil {
+		me.AvatarURL = new("/v1/me/avatar?v=" + *avatarKey)
 	}
 	if version != nil && granted != nil {
 		me.HeartRateConsent = &Consent{*version, granted.UTC()}

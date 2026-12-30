@@ -225,6 +225,30 @@ private func temporaryStore() throws -> RunStore {
     #expect(store.unfinished() == nil && Set(store.unsynced()) == [finished, header.id] && store.visible().count == 3)
 }
 
+@Test func distanceSpansSkipPauses() throws {
+    let store = try temporaryStore(), run = try #require(store.load(try savedRun(in: store)))
+    let spans = run.distanceSpans
+    #expect(abs(spans.map(\.meters).reduce(0, +) - run.distanceM) < 0.01)
+    #expect(abs(spans.map { $0.toMs - $0.fromMs }.reduce(0, +) - run.movingMs) <= spans.count)
+    #expect(spans.first?.fromMs == 0 && spans.last?.toMs == run.endMs)
+    #expect(zip(spans, spans.dropFirst()).allSatisfy { $0.toMs <= $1.fromMs })
+    #expect(spans.allSatisfy { $0.toMs <= 301_000 || $0.fromMs >= 330_000 }) // 停止していた時間を含まない
+    // 停止したまま終えた記録と、動かなかった記録
+    #expect(state([fix(0, 0), fix(10, 30), .pause(ms: 10_000), .end(ms: 60_000)]).distanceSpans.map(\.toMs) == [10_000])
+    #expect(state([.end(ms: 5_000)]).distanceSpans.isEmpty)
+}
+
+@Test func onlyMarkedRunsAreSavedToHealth() throws {
+    let store = try temporaryStore(), saved = try savedRun(in: store), deleted = try savedRun(in: store)
+    _ = try savedRun(in: store) // 印のない記録
+    #expect(store.pendingHealth().isEmpty)
+    for id in [saved, deleted] { try store.markHealthPending(id) }
+    try store.delete(deleted)
+    #expect(store.pendingHealth() == [saved])
+    for _ in 0..<2 { try store.confirmHealth(saved) }
+    #expect(store.pendingHealth().isEmpty && store.load(saved) != nil)
+}
+
 // MARK: 削除
 
 /// 位置の欠け、停止、心拍数を含む 2km ほどの記録

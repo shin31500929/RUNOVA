@@ -7,6 +7,6 @@ INFOPLIST_FILE = Config/Watch-Info.plist
 CODE_SIGN_ENTITLEMENTS = Config/Watch.entitlements
 INFOPLIST_KEY_WKCompanionAppBundleIdentifier = $(APP_BUNDLE_ID)
 INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES
-INFOPLIST_KEY_NSHealthShareUsageDescription = 走行中の心拍数を表示し、記録するために使います。
+INFOPLIST_KEY_NSHealthShareUsageDescription = 走行中の心拍数を表示して記録し、保存したワークアウトに走ったルートを付けるために使います。
 INFOPLIST_KEY_NSHealthUpdateUsageDescription = 走行をワークアウトとしてヘルスケアに保存するために使います。
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
