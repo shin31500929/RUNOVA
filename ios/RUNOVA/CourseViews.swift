@@ -5,7 +5,7 @@ import SwiftUI
 /// 「走る」タブに置く、ルートの選択
 struct CourseSection: View {
     let courses: CourseLibrary
-    @State private var isEditing = false
+    let onCreate: () -> Void
 
     var body: some View {
         Section {
@@ -18,7 +18,7 @@ struct CourseSection: View {
                     .accessibilityHidden(true)
             }
             if courses.courses.isEmpty {
-                Button { isEditing = true } label: { Label("ルートを作る", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
+                Button(action: onCreate) { Label("ルートを作る", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
             } else {
                 NavigationLink { CourseList(courses: courses) } label: {
                     if let course = courses.selected {
@@ -31,7 +31,6 @@ struct CourseSection: View {
         } header: {
             Text("ルート")
         }
-        .fullScreenCover(isPresented: $isEditing) { CourseEditor(courses: courses) }
     }
 }
 
