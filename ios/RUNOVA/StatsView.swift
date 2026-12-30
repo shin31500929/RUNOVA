@@ -45,23 +45,15 @@ struct StatsView: View {
     }
 
     private func summary(_ bucket: StatsBucket) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(unit.title(bucket)).font(.subheadline).foregroundStyle(.secondary)
-            Text("\(Format.km(bucket.distanceM)) km").font(.largeTitle.bold())
+            Distance(meters: bucket.distanceM, size: .largeTitle)
             HStack(spacing: 24) {
-                figure("平均ペース", "\(Format.pace(bucket.averagePaceS)) /km")
-                figure("時間", Format.duration(ms: bucket.movingMs))
-                figure("回数", "\(bucket.runCount)回")
+                Figure(name: "平均ペース", value: "\(Format.pace(bucket.averagePaceS)) /km")
+                Figure(name: "時間", value: Format.duration(ms: bucket.movingMs))
+                Figure(name: "回数", value: "\(bucket.runCount)回")
             }
         }
-    }
-
-    private func figure(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading) {
-            Text(name).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.body.weight(.medium))
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func chart(_ buckets: [StatsBucket], selected: StatsBucket) -> some View {
@@ -85,7 +77,8 @@ struct StatsView: View {
         .chartXAxis {
             AxisMarks { value in
                 if let key = value.as(String.self), labeled.contains(key), let bucket = buckets.first(where: { $0.key == key }) {
-                    AxisValueLabel { Text(unit.axisLabel(bucket)) }
+                    // 右端の期間の幅で切られないよう、文字の幅をそのまま使う
+                    AxisValueLabel(collisionResolution: .disabled) { Text(unit.axisLabel(bucket)).fixedSize() }
                 }
             }
         }
