@@ -25,7 +25,10 @@ struct CourseEditor: View {
     @State private var chosenID: CoursePlan.ID?
     /// 今の案のもとになった条件。「別の案」で使う
     @State private var source: (request: CourseMaker.Request, start: Coordinate)?
-    @State private var round = 0
+    /// 次の「別の案」で使う番号
+    @State private var nextVariant = 0
+    /// 地図が混み合い、待っている
+    @State private var isSlow = false
     @State private var making: Task<Void, Never>?
 
     /// 手で描いているルート
@@ -120,7 +123,13 @@ struct CourseEditor: View {
                 if making != nil {
                     VStack(spacing: 12) {
                         ProgressView("3つの案を考えています")
+                        if isSlow { Text("地図の返事を待っています。\n1分ほどかかることがあります").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                         Button("やめる") { stop() }
+                    }
+                    .task {
+                        isSlow = false
+                        try? await Task.sleep(for: .seconds(8))
+                        isSlow = !Task.isCancelled
                     }
                     .padding(20)
                     .background(.regularMaterial, in: .rect(cornerRadius: 16))
@@ -327,15 +336,15 @@ struct CourseEditor: View {
             let request: CourseMaker.Request
             if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, from: start) }
             guard !Task.isCancelled else { return }
-            let nextRound = another ? round + 1 : 0
-            let made = await CourseMaker.plans(for: request, from: start, round: nextRound, avoiding: another ? plans : [])
+            let (made, next) = await CourseMaker.plans(for: request, from: start, variant: another ? nextVariant : 0, avoiding: another ? plans : [])
             guard !Task.isCancelled else { return }
             // 前の案は残し、見つからなかったことだけを伝える
             guard let first = made.first else {
+                nextVariant = another ? next : 0
                 return problem = another ? "ほかの案が見つかりませんでした。少し待つか、条件を変えてお試しください"
                     : "ルートを作れませんでした。通信を確認するか、条件を変えてお試しください"
             }
-            (plans, round, source, name, stage) = (made, nextRound, (request, start), request.name, .choosing)
+            (plans, nextVariant, source, name, stage) = (made, next, (request, start), request.name, .choosing)
             choose(first)
         }
     }
@@ -391,7 +400,7 @@ private struct CoursePlanCard: View {
                     outline.stroke(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                 }
             }
-            .aspectRatio(1, contentMode: .fit)
+            .frame(height: 84)
             .padding(8)
             Text("\(Self.directions[plan.direction])まわり").font(.subheadline.weight(.semibold))
             Distance(meters: plan.draft.distanceM, size: .title3)
@@ -407,7 +416,7 @@ private struct CoursePlanCard: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge) // 3 枚が並ぶ大きさまで
         .padding(.vertical, 12)
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: 130) // 案が 3 つに足りなくても縦長にする
         .background(isChosen ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(Color(.secondarySystemBackground)), in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2) }
         .overlay(alignment: .topTrailing) {

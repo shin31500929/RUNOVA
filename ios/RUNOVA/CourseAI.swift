@@ -35,8 +35,16 @@ enum CourseAI {
             あなたはランニングコースの案内役です。走る人の希望を読み、近くの地図で探す場所と、コースの名前を日本語で答えます。
             場所は、希望に書かれているものだけを答えます。希望にない場所を考えて足してはいけません。
             """)
-        let reply = try await session.respond(to: "希望: \(wish)", generating: CourseReply.self,
-                                              options: GenerationOptions(temperature: 0)).content
+        let answering = Task {
+            try await session.respond(to: "希望: \(wish)", generating: CourseReply.self, options: GenerationOptions(temperature: 0)).content
+        }
+        // 準備中などで返事が来ないことがある。待ち続けず、長さだけで作れるようにする
+        let limit = Task {
+            try await Task.sleep(for: .seconds(20))
+            answering.cancel()
+        }
+        defer { limit.cancel() }
+        let reply = try await withTaskCancellationHandler { try await answering.value } onCancel: { answering.cancel() }
         let place = reply.place.trimmingCharacters(in: .whitespacesAndNewlines), name = reply.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return Idea(name: String(name.prefix(30)), place: ["", "なし", "空", "null"].contains(place) ? nil : place)
     }

@@ -89,11 +89,11 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         return [from, middle, to]
     }
     for variant in 0..<6 {
-        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding))
+        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding).draft)
         #expect(abs(draft.distanceM - 5000) <= 250 && draft.isLoop && draft.canSave && draft.points.count == 4)
 
         let place = north(900)
-        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding))
+        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding).draft)
         #expect(abs(passing.distanceM - 5000) <= 250 && passing.points.contains(place) && passing.isLoop)
     }
     #expect(CoursePlanner.canPass(north(900), from: start, distanceM: 5000))
@@ -103,22 +103,37 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 @Test func plannerTurnsAwayFromTheSea() async {
     // 北には道がない
     let coast: CoursePlanner.Road = { from, to in max(from.lat, to.lat) > north(100).lat ? nil : [from, to] }
-    let plans = await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil, road: coast)
+    let plans = await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil, road: coast).plans
     #expect(plans.count == 3 && plans.allSatisfy { $0.draft.isLoop && $0.draft.path.allSatisfy { $0.lat <= north(100).lat } })
-    #expect(await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil) { _, _ in nil }.isEmpty)
+    #expect(await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil) { _, _ in nil }.plans.isEmpty)
 }
 
 @Test func threePlansDiffer() async {
     let straight: CoursePlanner.Road = { from, to in [from, to] }
     for place in [nil, north(900)] {
-        let first = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, road: straight)
-        let second = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, round: 1, avoiding: first, road: straight)
+        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, road: straight)
+        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, variant: next, avoiding: first, road: straight)
         #expect(first.count == 3 && second.count == 3)
         #expect((first + second).allSatisfy { abs($0.draft.distanceM - 5000) <= 250 && $0.overlapM < 100 })
         for (index, plan) in first.enumerated() {
             #expect(!(first[(index + 1)...] + second).contains(where: plan.resembles))
         }
     }
+}
+
+@Test func plannerStopsWhenRoadsCannotBeRead() async {
+    // 10 回調べたところで、使えなくなる
+    actor Limit {
+        var calls = 0
+        func use() throws { calls += 1; if calls > 10 { throw CancellationError() } }
+    }
+    let limit = Limit()
+    let road: CoursePlanner.Road = { from, to in try await limit.use(); return [from, to] }
+    let (plans, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, road: road)
+    #expect(!plans.isEmpty)
+    #expect(await limit.calls <= 13)
+    let (none, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, variant: 3, road: road)
+    #expect(none.isEmpty && next == 3)
 }
 
 @Test func plansShowTheOverlapAndDirection() throws {

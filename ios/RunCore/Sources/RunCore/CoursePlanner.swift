@@ -2,12 +2,13 @@ import Foundation
 
 /// 距離と通りたい場所から、スタートに戻るルートを作る。実際の道は road で調べる
 public enum CoursePlanner {
-    public typealias Road = @Sendable (_ from: Coordinate, _ to: Coordinate) async -> [Coordinate]?
+    /// 道がなければ nil。通信などで調べられなければ投げる
+    public typealias Road = @Sendable (_ from: Coordinate, _ to: Coordinate) async throws -> [Coordinate]?
 
     /// 道のりは、直線で結んだ長さよりこのくらい長い。最初の見当に使い、実際の道のりを見て直す
     private static let detour = 1.3
-    /// 希望の距離との差がこれ以内なら、それ以上直さない
-    private static let tolerance = 0.05
+    /// 希望の距離との差がこれ以内なら、それ以上直さない。道を調べられる回数には限りがあるため、2 度目からは甘くする
+    private static let tolerances = [0.05, 0.1, 0.15]
 
     /// 文章に書かれた距離か時間。「5km」「3.5キロ」「800m」「1時間30分」など
     public static func target(in text: String) -> Goal.Target? {
@@ -30,29 +31,36 @@ public enum CoursePlanner {
     }
 
     /// 地図に描く形の違う案を、多くて count 件作る。同じ道の重なりが短い順。
-    /// round を変えると別の案になる。shown（いま見せている案）と似たものは出さない
-    public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, round: Int = 0,
-                             avoiding shown: [CoursePlan] = [], count: Int = 3, road: @escaping Road) async -> [CoursePlan] {
+    /// 結果の next を次の variant に渡すと別の案になる。shown（いま見せている案）と似たものは出さない
+    public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int = 0,
+                             avoiding shown: [CoursePlan] = [], count: Int = 3, road: @escaping Road) async -> (plans: [CoursePlan], next: Int) {
         var good: [CoursePlan] = [], poor: [CoursePlan] = []
-        var variant = round * count
+        var next = variant, isDown = false
         // 海や川で道がつながらない向きや、似た形になる向きがあれば、次の向きで補う
-        for _ in 0..<4 where good.count < count {
-            let variants = variant..<(variant + count - good.count)
-            variant = variants.upperBound
-            let made = await withTaskGroup(of: (Int, CoursePlan?).self) { group in
+        for _ in 0..<4 where good.count < count && !isDown {
+            let variants = next..<(next + count - good.count)
+            let made = await withTaskGroup(of: (Int, CoursePlan?, Bool).self) { group in
                 for variant in variants {
-                    group.addTask { (variant, await loop(from: start, distanceM: distanceM, through: place, variant: variant, road: road).map(CoursePlan.init)) }
+                    group.addTask {
+                        let (draft, failed) = await loop(from: start, distanceM: distanceM, through: place, variant: variant, road: road)
+                        return (variant, draft.map(CoursePlan.init), failed)
+                    }
                 }
-                return await group.reduce(into: [(Int, CoursePlan?)]()) { $0.append($1) }
+                return await group.reduce(into: [(Int, CoursePlan?, Bool)]()) { $0.append($1) }
             }
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return ([], variant) }
+            // 道を調べられなくなったら、続けても同じなので、できた分だけを返す
+            isDown = made.contains { $0.2 }
+            next = variants.upperBound
             for plan in made.sorted(by: { $0.0 < $1.0 }).compactMap(\.1) where !(shown + good + poor).contains(where: plan.resembles) {
-                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerance * 3 { good.append(plan) } else { poor.append(plan) }
+                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerances.last! { good.append(plan) } else { poor.append(plan) }
             }
         }
         // 足りなければ、距離の合わない案のうち近いもので補う
         poor.sort { abs($0.draft.distanceM - distanceM) < abs($1.draft.distanceM - distanceM) }
-        return (good + poor.prefix(count - good.count)).sorted { $0.overlapM < $1.overlapM }
+        let plans = (good + poor.prefix(count - good.count)).sorted { $0.overlapM < $1.overlapM }
+        // 1 つもできなければ、もう一度試せるように進めない
+        return (plans, plans.isEmpty && isDown ? variant : next)
     }
 
     /// スタートと 2 つの地点を結ぶ三角形。周の長さを lengthM にする。
@@ -67,27 +75,29 @@ public enum CoursePlanner {
         return [first, second]
     }
 
-    /// 道が見つからなければ nil。希望の距離に合わないときは、いちばん近いものを返す
-    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: Road) async -> CourseDraft? {
+    /// 道が見つからなければ nil。希望の距離に合わないときは、いちばん近いものを返す。failed は、道を調べられなかったとき
+    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: Road) async -> (draft: CourseDraft?, failed: Bool) {
         var best: CourseDraft?
         func error(_ draft: CourseDraft) -> Double { abs(draft.distanceM - distanceM) / distanceM }
         var length = distanceM / detour
-        for _ in 0..<3 {
-            guard !Task.isCancelled else { return nil }
+        for tolerance in tolerances {
+            guard !Task.isCancelled else { return (nil, false) }
             let corners = corners(from: start, lengthM: length, through: place, variant: variant)
-            guard let draft = await connect([start] + corners + [start], through: place, road: road), draft.distanceM > 0 else { break }
+            let made: CourseDraft?
+            do { made = try await connect([start] + corners + [start], through: place, road: road) } catch { return (best, true) }
+            guard let draft = made, draft.distanceM > 0 else { break }
             if best.map({ error(draft) < error($0) }) ?? true { best = draft }
             if error(draft) <= tolerance { break }
             length *= min(2, max(0.5, distanceM / draft.distanceM))
         }
-        return best
+        return (best, false)
     }
 
-    private static func connect(_ points: [Coordinate], through place: Coordinate?, road: Road) async -> CourseDraft? {
+    private static func connect(_ points: [Coordinate], through place: Coordinate?, road: Road) async throws -> CourseDraft? {
         var draft = CourseDraft()
         for point in points {
             guard let leg = draft.add(point, searchesRoad: true) else { continue }
-            guard let path = await road(leg.from, point), path.count > 1 else { return nil }
+            guard let path = try await road(leg.from, point), path.count > 1 else { return nil }
             draft.resolve(leg.id, road: path)
         }
         draft.trimSpurs(keeping: place)

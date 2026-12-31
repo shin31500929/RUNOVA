@@ -16,6 +16,7 @@ struct CourseSection: View {
                 card(title: course.name, detail: "\(Format.km(course.distanceM)) km") {
                     Map(initialPosition: .rect(course.path.mapRect), interactionModes: []) { CourseLine(path: course.path) }.id(course.id)
                 }
+                .listRowInsets(EdgeInsets())
                 .accessibilityElement(children: .combine)
                 Button("新しいルートを作る", systemImage: "plus", action: onCreate)
             } else {
@@ -25,6 +26,7 @@ struct CourseSection: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets())
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("ルートを作る")
                 .accessibilityAddTraits(.isButton)
@@ -64,7 +66,6 @@ struct CourseSection: View {
                 .background(.regularMaterial)
             }
             .contentShape(.rect)
-            .listRowInsets(EdgeInsets())
     }
 }
 
