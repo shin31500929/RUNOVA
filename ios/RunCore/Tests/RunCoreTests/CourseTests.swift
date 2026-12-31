@@ -131,7 +131,7 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
     let road: CoursePlanner.Road = { from, to in try await limit.use(); return [from, to] }
     let (plans, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, road: road)
     #expect(!plans.isEmpty)
-    #expect(await limit.calls <= 9)
+    #expect(await limit.calls <= 18) // 3 案を、長さを直して 2 度ずつ調べるまで
     let (none, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, variant: 3, road: road)
     #expect(none.isEmpty && next == 3)
 }
