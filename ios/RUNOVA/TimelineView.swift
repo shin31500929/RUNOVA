@@ -85,14 +85,22 @@ private struct PostCard: View {
                     Text(post.startedAt.runDate(in: post.timeZone)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let outline {
-                Color(.splashBackground)
-                    .aspectRatio(1.9, contentMode: .fit)
-                    .overlay {
+            Color(.splashBackground)
+                .aspectRatio(1.9, contentMode: .fit)
+                .overlay {
+                    if let outline {
                         outline.stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)).padding(22)
+                    } else {
+                        // 短い走行は全体が隠れる。黙って絵を消すと、故障に見える
+                        VStack(spacing: 10) {
+                            Image(systemName: "figure.run").font(.largeTitle).accessibilityHidden(true)
+                            Text("ルートは、出発地と到着地から離れた部分だけ表示します").font(.caption).multilineTextAlignment(.center)
+                        }
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(22)
                     }
-                    .clipShape(.rect(cornerRadius: 16))
-            }
+                }
+                .clipShape(.rect(cornerRadius: 16))
             FigureColumns {
                 Figure(name: "距離", value: Format.km(post.distanceM), unit: "km")
                 Figure(name: "時間", value: Format.duration(ms: post.movingMs))
