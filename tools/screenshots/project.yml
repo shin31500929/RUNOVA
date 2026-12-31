@@ -7,11 +7,5 @@ targets:
     platform: iOS
     sources: [Phone]
     settings: {PRODUCT_BUNDLE_IDENTIFIER: com.shin31500929.runova.shots}
-  Watch:
-    type: bundle.ui-testing
-    platform: watchOS
-    sources: [Watch]
-    settings: {PRODUCT_BUNDLE_IDENTIFIER: com.shin31500929.runova.watchshots}
 schemes:
   Phone: {build: {targets: {Phone: [test]}}, test: {targets: [Phone]}}
-  Watch: {build: {targets: {Watch: [test]}}, test: {targets: [Watch]}}
