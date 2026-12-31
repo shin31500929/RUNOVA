@@ -35,8 +35,10 @@ struct CourseMaker {
         return request
     }
 
-    static func course(for request: Request, from start: Coordinate, variant: Int) async -> CourseDraft? {
-        await CoursePlanner.loop(from: start, distanceM: request.distanceM, through: request.place, variant: variant) { await walkingRoad(from: $0, to: $1) }
+    static func plans(for request: Request, from start: Coordinate, round: Int, avoiding shown: [CoursePlan]) async -> [CoursePlan] {
+        await CoursePlanner.plans(from: start, distanceM: request.distanceM, through: request.place, round: round, avoiding: shown) {
+            await walkingRoad(from: $0, to: $1)
+        }
     }
 
     /// 近い順に探した場所

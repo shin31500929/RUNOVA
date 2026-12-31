@@ -2,24 +2,36 @@ import MapKit
 import RunCore
 import SwiftUI
 
-/// スタートと、距離か時間を選ぶとルートができる。希望を書けば AI が読んで加える。できたルートは、地図をタップして手でも直せる
+/// スタートと、距離か時間を選ぶと、ルートの案が 3 つできる。希望を書けば AI が読んで加える。
+/// 選んだ案は、そのまま使うか、地図をタップして手で直す。はじめから自分で描くこともできる
 struct CourseEditor: View {
+    private enum Stage { case conditions, choosing, drawing }
+
     let courses: CourseLibrary
     let onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = CourseDraft()
+    @State private var stage = Stage.conditions
     @State private var position = MapCameraPosition.userLocation(fallback: .automatic)
-    @State private var followsRoads = true
-    /// 今いる場所から始める。false なら、地図に置いた地点から始める
+    @State private var problem: String?
+
+    /// 今いる場所から始める。false なら、地図に置いた pin から始める
     @State private var startsHere = true
+    @State private var pin: Coordinate?
     /// 作るルートの長さ。時間なら、目標ペースで進む距離にする
     @State private var length: Goal
     @State private var wish = ""
-    /// 今のルートのもとになった希望。「別の案」で使う
-    @State private var request: CourseMaker.Request?
-    @State private var variant = 0
+
+    @State private var plans: [CoursePlan] = []
+    @State private var chosenID: CoursePlan.ID?
+    /// 今の案のもとになった条件。「別の案」で使う
+    @State private var source: (request: CourseMaker.Request, start: Coordinate)?
+    @State private var round = 0
     @State private var making: Task<Void, Never>?
-    @State private var problem: String?
+
+    /// 手で描いているルート
+    @State private var draft = CourseDraft()
+    @State private var followsRoads = true
+
     @State private var asksName = false
     @State private var name = ""
     @State private var confirmsDiscard = false
@@ -38,16 +50,15 @@ struct CourseEditor: View {
                 map
                 panel
             }
-            .navigationTitle("ルートを作る")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { if draft.points.isEmpty { dismiss() } else { confirmsDiscard = true } }
+                    Button("キャンセル") { if plans.isEmpty, draft.path.isEmpty { dismiss() } else { confirmsDiscard = true } }
                         .confirmationDialog("作りかけのルートを破棄しますか？", isPresented: $confirmsDiscard, titleVisibility: .visible) {
                             Button("破棄する", role: .destructive) { dismiss() }
                         }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { asksName = true }.disabled(!draft.canSave || making != nil) }
             }
             .alert("ルートの名前", isPresented: $asksName) {
                 TextField(defaultName, text: $name)
@@ -59,16 +70,34 @@ struct CourseEditor: View {
         .onDisappear { making?.cancel() }
     }
 
+    private var title: String {
+        switch stage {
+        case .conditions: "ルートを作る"
+        case .choosing: "ルートを選ぶ"
+        case .drawing: "ルートを描く"
+        }
+    }
+
+    // MARK: 地図
+
     private var map: some View {
         MapReader { proxy in
             Map(position: $position) {
                 UserAnnotation()
-                CourseLine(path: draft.path)
-                // スタートに戻ったときは、重なる最後の地点を出さない
-                ForEach(Array((draft.isLoop ? draft.points.dropLast() : draft.points).enumerated()), id: \.offset) { index, point in
-                    Annotation("", coordinate: point.location) {
-                        Circle().fill(index == 0 ? .green : .white).stroke(index == 0 ? .white : .blue, lineWidth: 3).frame(width: 14, height: 14)
-                            .accessibilityLabel(index == 0 ? "スタート" : "地点 \(index)")
+                switch stage {
+                case .conditions:
+                    if !startsHere, let pin { dot(pin, .green, "スタート") }
+                case .choosing:
+                    // 選んでいない案も薄く出し、違いを見られるようにする
+                    ForEach(plans.filter { $0.id != chosenID }) { plan in
+                        MapPolyline(coordinates: plan.draft.path.map(\.location)).stroke(.gray.opacity(0.5), lineWidth: 4)
+                    }
+                    if let chosen { CourseLine(path: chosen.draft.path) }
+                case .drawing:
+                    CourseLine(path: draft.path)
+                    // スタートに戻ったときは、重なる最後の地点を出さない
+                    ForEach(Array((draft.isLoop ? draft.points.dropLast() : draft.points).enumerated()), id: \.offset) { index, point in
+                        dot(point, index == 0 ? .green : .white, index == 0 ? "スタート" : "地点 \(index)")
                     }
                 }
             }
@@ -80,13 +109,17 @@ struct CourseEditor: View {
             .onTapGesture(coordinateSpace: .global) { tapped in
                 guard !isWriting else { return isWriting = false }
                 guard making == nil, let place = proxy.convert(tapped, from: .global) else { return }
-                if draft.points.isEmpty { startsHere = false }
-                add(Coordinate(lat: place.latitude, lon: place.longitude))
+                let point = Coordinate(lat: place.latitude, lon: place.longitude)
+                switch stage {
+                case .conditions: (pin, startsHere, problem) = (point, false, nil)
+                case .choosing: break
+                case .drawing: add(point)
+                }
             }
             .overlay {
                 if making != nil {
                     VStack(spacing: 12) {
-                        ProgressView("ルートを考えています")
+                        ProgressView("3つの案を考えています")
                         Button("やめる") { stop() }
                     }
                     .padding(20)
@@ -96,51 +129,121 @@ struct CourseEditor: View {
         }
     }
 
+    private func dot(_ point: Coordinate, _ color: Color, _ label: String) -> some MapContent {
+        Annotation("", coordinate: point.location) {
+            Circle().fill(color).stroke(color == .white ? .blue : .white, lineWidth: 3).frame(width: 14, height: 14).accessibilityLabel(label)
+        }
+    }
+
+    // MARK: 下の操作
+
     private var panel: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Distance(meters: draft.distanceM, size: .largeTitle)
-                if draft.isSearching { ProgressView() }
-                Spacer()
-                if request != nil {
-                    Button("別の案", systemImage: "arrow.triangle.2.circlepath") { make(another: true) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
-                }
+        VStack(spacing: 14) {
+            switch stage {
+            case .conditions: conditionsPanel
+            case .choosing: choosingPanel
+            case .drawing: drawingPanel
             }
-            // 地図の大きさが変わってタップがずれないよう、いつも同じ高さで出す
-            Text(hint).font(.footnote).foregroundStyle(problem == nil ? Color.secondary : .red).lineLimit(2, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            conditions
-            HStack {
-                if CourseAI.problem == nil {
-                    TextField("希望（例: 公園を通る）", text: $wish)
-                        .textFieldStyle(.roundedBorder)
-                        .submitLabel(.go)
-                        .focused($isWriting)
-                        .onSubmit { if canMake { make(another: false) } }
-                }
-                Button { make(another: false) } label: {
-                    Label("作る", systemImage: "sparkles").frame(maxWidth: CourseAI.problem == nil ? nil : .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canMake)
-            }
-            if let reason = CourseAI.problem {
-                Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack {
-                Button("1つ戻す", systemImage: "arrow.uturn.backward") { draft.undo() }.disabled(draft.points.isEmpty)
-                Button("スタートへ戻る", systemImage: "arrow.trianglehead.counterclockwise") { if let start = draft.points.first { add(start) } }
-                    .disabled(draft.points.count < 2 || draft.isLoop)
-                Spacer()
-                Toggle("道に沿う", isOn: $followsRoads).toggleStyle(.button)
-            }
-            .buttonStyle(.bordered)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
         .padding()
         .background(.background)
         .disabled(making != nil)
+    }
+
+    /// 地図の大きさが変わってタップがずれないよう、文がなくても同じ高さで出す
+    private func hint(_ text: String) -> some View {
+        Text(problem ?? text).font(.footnote).foregroundStyle(problem == nil ? Color.secondary : .red).lineLimit(2, reservesSpace: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var conditionsPanel: some View {
+        hint(startsHere ? "現在地から出て、戻ってくるルートを作ります。地図をタップすると、そこをスタートにします"
+            : pin == nil ? "地図をタップして、スタートを置いてください" : "置いた地点から出て、戻ってくるルートを作ります")
+        conditions
+        if let reason = CourseAI.problem {
+            Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            TextField("希望（例: 公園を通る）", text: $wish)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.go)
+                .focused($isWriting)
+                .onSubmit { if canMake { make(another: false) } }
+        }
+        Button { make(another: false) } label: { Label("3つの案を作る", systemImage: "sparkles").font(.headline).frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!canMake)
+        Button("自分で描く", systemImage: "hand.draw") { startDrawing() }.font(.subheadline)
+    }
+
+    @ViewBuilder private var choosingPanel: some View {
+        HStack {
+            Button("条件", systemImage: "chevron.left") { (stage, problem) = (.conditions, nil) }
+            Spacer()
+            Button("別の案", systemImage: "arrow.triangle.2.circlepath") { make(another: true) }
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        if let note = problem ?? source?.request.note {
+            Text(note).font(.footnote).foregroundStyle(problem == nil ? Color.secondary : .red).frame(maxWidth: .infinity, alignment: .leading)
+        } else if let place = source?.request.placeName {
+            Text("どの案も\(place)を通ります").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        HStack(spacing: 10) {
+            ForEach(plans) { plan in
+                Button { choose(plan) } label: { CoursePlanCard(plan: plan, paceS: length.paceS, isChosen: plan.id == chosenID) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(plan.id == chosenID ? .isSelected : [])
+            }
+        }
+        HStack {
+            Button {
+                guard let chosen else { return }
+                (draft, stage, problem) = (chosen.draft, .drawing, nil)
+            } label: { Text("手で直す").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered)
+            Button { asksName = true } label: { Text("このルートにする").bold().frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent)
+        }
+        .controlSize(.large)
+        .disabled(chosen == nil)
+    }
+
+    @ViewBuilder private var drawingPanel: some View {
+        HStack {
+            Distance(meters: draft.distanceM, size: .largeTitle)
+            if draft.isSearching { ProgressView() }
+            Spacer()
+            Button(plans.isEmpty ? "条件から作る" : "案に戻る", systemImage: "chevron.left") {
+                (stage, draft, problem) = (plans.isEmpty ? .conditions : .choosing, CourseDraft(), nil)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+        }
+        hint(drawingHint)
+        HStack {
+            Button("1つ戻す", systemImage: "arrow.uturn.backward") { draft.undo() }.disabled(draft.points.isEmpty)
+            Button("スタートへ戻る", systemImage: "arrow.trianglehead.counterclockwise") { if let start = draft.points.first { add(start) } }
+                .disabled(draft.points.count < 2 || draft.isLoop)
+            Spacer()
+            Toggle("道に沿う", isOn: $followsRoads).toggleStyle(.button)
+        }
+        .buttonStyle(.bordered)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        Button { asksName = true } label: { Text("このルートにする").bold().frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(!draft.canSave)
+    }
+
+    private var drawingHint: String {
+        if draft.hasMissingRoad { return "道が見つからなかったところは、直線で結んでいます" }
+        return switch draft.points.count {
+        case 0: "地図をタップして、スタートを置いてください"
+        case 1: "次に通る場所を、順にタップしてください"
+        default: "地図をタップすると、続きを足せます"
+        }
     }
 
     /// スタートと長さ
@@ -192,41 +295,27 @@ struct CourseEditor: View {
 
     /// 地図で選ぶときは、次のタップをスタートにする
     private func choose(startsHere: Bool) {
-        if !startsHere, self.startsHere {
-            draft = CourseDraft()
-            request = nil
-        }
         self.startsHere = startsHere
         problem = nil
     }
 
-    private var canMake: Bool { startsHere || !draft.points.isEmpty }
-
-    private var hint: String {
-        if let problem { return problem }
-        if draft.hasMissingRoad { return "道が見つからなかったところは、直線で結んでいます" }
-        if let request, draft.isLoop {
-            if let note = request.note { return note }
-            if let place = request.placeName { return "\(place)を通ります。地図をタップすると、続きを足せます" }
-        }
-        switch draft.points.count {
-        case 0:
-            return startsHere ? "現在地から出て、戻ってくるルートを作ります" : "地図をタップして、スタートを置いてください"
-        case 1: return "置いた地点から出て、戻ってくるルートを作ります。続けてタップすると、自分でつなげます"
-        default: return "できあがったら、右上の「保存」を押してください"
-        }
-    }
-
-    private var defaultName: String { "\(Format.km(draft.distanceM)) kmのルート" }
+    private var canMake: Bool { startsHere || pin != nil }
 
     // MARK: 自動で作る
 
+    private var chosen: CoursePlan? { plans.first { $0.id == chosenID } }
+
+    private func choose(_ plan: CoursePlan) {
+        chosenID = plan.id
+        withAnimation { position = .rect(plan.draft.path.mapRect) }
+    }
+
+    /// another なら、同じ条件で違う案を作る
     private func make(another: Bool) {
         isWriting = false
         problem = nil
         let here = CLLocationManager().location.map { Coordinate(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude) }
-        // 「別の案」は、今のルートと同じ地点から作る
-        guard let start = startsHere && !another ? here : draft.points.first ?? here else {
+        guard let start = another ? source?.start : startsHere ? here : pin else {
             return problem = "現在地がわかりません。スタートを「地図で選ぶ」にして、地図をタップしてください"
         }
         let wish = wish.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -235,22 +324,19 @@ struct CourseEditor: View {
         let distance = min(42_195, max(500, length.distanceM))
         making = Task {
             defer { if !Task.isCancelled { making = nil } }
-            if another {
-                variant += 1
-                request?.distanceM = distance
-            } else {
-                variant = 0
-                let new = await CourseMaker.request(for: wish, distanceM: distance, from: start)
-                guard !Task.isCancelled else { return }
-                request = new
-                name = new.name
-            }
-            guard let request else { return }
-            let made = await CourseMaker.course(for: request, from: start, variant: variant)
+            let request: CourseMaker.Request
+            if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, from: start) }
             guard !Task.isCancelled else { return }
-            guard let made else { return problem = "ルートを作れませんでした。通信を確認するか、長さやスタートを変えてお試しください" }
-            draft = made
-            withAnimation { position = .rect(made.path.mapRect) }
+            let nextRound = another ? round + 1 : 0
+            let made = await CourseMaker.plans(for: request, from: start, round: nextRound, avoiding: another ? plans : [])
+            guard !Task.isCancelled else { return }
+            // 前の案は残し、見つからなかったことだけを伝える
+            guard let first = made.first else {
+                return problem = another ? "ほかの案が見つかりませんでした。少し待つか、条件を変えてお試しください"
+                    : "ルートを作れませんでした。通信を確認するか、条件を変えてお試しください"
+            }
+            (plans, round, source, name, stage) = (made, nextRound, (request, start), request.name, .choosing)
+            choose(first)
         }
     }
 
@@ -259,7 +345,14 @@ struct CourseEditor: View {
         making = nil
     }
 
-    // MARK: 手で直す
+    // MARK: 手で描く
+
+    private func startDrawing() {
+        (plans, source, problem) = ([], nil, nil)
+        draft = CourseDraft()
+        if !startsHere, let pin { draft.add(pin, searchesRoad: false) }
+        stage = .drawing
+    }
 
     private func add(_ point: Coordinate) {
         problem = nil
@@ -267,12 +360,60 @@ struct CourseEditor: View {
         Task { draft.resolve(leg.id, road: await CourseMaker.walkingRoad(from: leg.from, to: point)) }
     }
 
+    // MARK: 保存
+
+    /// 使おうとしているルート
+    private var path: [Coordinate] { stage == .drawing ? draft.path : chosen?.draft.path ?? [] }
+    private var defaultName: String { "\(Format.km(Course(name: "", path: path).distanceM)) kmのルート" }
+
     private func save() {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try courses.add(Course(name: name.isEmpty ? defaultName : name, path: draft.path))
+            try courses.add(Course(name: name.isEmpty ? defaultName : name, path: path))
             dismiss()
             onSave()
         } catch { saveFailed = true }
+    }
+}
+
+/// 案 1 つを見せる縦長のカード
+private struct CoursePlanCard: View {
+    let plan: CoursePlan
+    let paceS: Int
+    let isChosen: Bool
+
+    private static let directions = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                if let outline = RouteOutline([plan.draft.path.map { ($0.lat, $0.lon) }]) {
+                    outline.stroke(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .padding(8)
+            Text("\(Self.directions[plan.direction])まわり").font(.subheadline.weight(.semibold))
+            Distance(meters: plan.draft.distanceM, size: .title3)
+            VStack(spacing: 2) {
+                Text("約\(Int((plan.draft.distanceM / 1000 * Double(paceS) / 60).rounded()))分")
+                Text(plan.overlapM < 100 ? "重なりなし" : "重なり \(Format.km(plan.overlapM)) km")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge) // 3 枚が並ぶ大きさまで
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .background(isChosen ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(Color(.secondarySystemBackground)), in: .rect(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2) }
+        .overlay(alignment: .topTrailing) {
+            if isChosen { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .tint).padding(8).accessibilityHidden(true) }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }

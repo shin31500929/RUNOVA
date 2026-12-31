@@ -29,34 +29,56 @@ public enum CoursePlanner {
         return away >= 50 && away * 2 * detour <= distanceM
     }
 
+    /// 地図に描く形の違う案を、多くて count 件作る。同じ道の重なりが短い順。
+    /// round を変えると別の案になる。shown（いま見せている案）と似たものは出さない
+    public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, round: Int = 0,
+                             avoiding shown: [CoursePlan] = [], count: Int = 3, road: @escaping Road) async -> [CoursePlan] {
+        var good: [CoursePlan] = [], poor: [CoursePlan] = []
+        var variant = round * count
+        // 海や川で道がつながらない向きや、似た形になる向きがあれば、次の向きで補う
+        for _ in 0..<4 where good.count < count {
+            let variants = variant..<(variant + count - good.count)
+            variant = variants.upperBound
+            let made = await withTaskGroup(of: (Int, CoursePlan?).self) { group in
+                for variant in variants {
+                    group.addTask { (variant, await loop(from: start, distanceM: distanceM, through: place, variant: variant, road: road).map(CoursePlan.init)) }
+                }
+                return await group.reduce(into: [(Int, CoursePlan?)]()) { $0.append($1) }
+            }
+            guard !Task.isCancelled else { return [] }
+            for plan in made.sorted(by: { $0.0 < $1.0 }).compactMap(\.1) where !(shown + good + poor).contains(where: plan.resembles) {
+                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerance * 3 { good.append(plan) } else { poor.append(plan) }
+            }
+        }
+        // 足りなければ、距離の合わない案のうち近いもので補う
+        poor.sort { abs($0.draft.distanceM - distanceM) < abs($1.draft.distanceM - distanceM) }
+        return (good + poor.prefix(count - good.count)).sorted { $0.overlapM < $1.overlapM }
+    }
+
     /// スタートと 2 つの地点を結ぶ三角形。周の長さを lengthM にする。
-    /// place があれば必ず通る。variant を変えると、向きや、ふくらむ側が変わる
+    /// place があれば必ず通る。variant を変えると、向きや、ふくらむ場所が変わる
     static func corners(from start: Coordinate, lengthM: Double, through place: Coordinate?, variant: Int) -> [Coordinate] {
         let first = place ?? start.moved(lengthM / 3, bearing: Double(variant) * 137.5 * .pi / 180)
-        let side = start.distance(to: first), rest = max(side, lengthM - side) // 残りの 2 辺
-        let height = sqrt(max(0, rest * rest - side * side)) / 2
-        let bearing = start.bearing(to: first), turn = variant.isMultiple(of: 2) ? Double.pi / 2 : -Double.pi / 2
-        let second = start.moved(side / 2, bearing: bearing).moved(height, bearing: bearing + turn)
-        return variant / 2 % 2 == 0 || place == nil ? [first, second] : [second, first]
+        // もう 1 つの地点は、スタートと first を焦点とする楕円の上に置く。どこに置いても周の長さは同じ
+        let side = start.distance(to: first), long = max(side, lengthM - side) / 2, short = sqrt(max(0, long * long - side * side / 4))
+        let angles: [Double] = place == nil ? [90, -90] : [90, -90, 35, -35, 145, -145]
+        let angle = angles[variant % angles.count] * .pi / 180, bearing = start.bearing(to: first)
+        let second = start.moved(side / 2 + long * cos(angle), bearing: bearing).moved(short * sin(angle), bearing: bearing + .pi / 2)
+        return [first, second]
     }
 
     /// 道が見つからなければ nil。希望の距離に合わないときは、いちばん近いものを返す
-    public static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: Road) async -> CourseDraft? {
+    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: Road) async -> CourseDraft? {
         var best: CourseDraft?
         func error(_ draft: CourseDraft) -> Double { abs(draft.distanceM - distanceM) / distanceM }
-        // 海や川で道がつながらないときは、向きを変えて試す
-        for shape in 0..<6 {
-            var length = distanceM / detour
-            for _ in 0..<3 {
-                guard !Task.isCancelled else { return nil }
-                let corners = corners(from: start, lengthM: length, through: place, variant: variant + shape)
-                guard let draft = await connect([start] + corners + [start], through: place, road: road), draft.distanceM > 0 else { break }
-                if best.map({ error(draft) < error($0) }) ?? true { best = draft }
-                if error(draft) <= tolerance { return draft }
-                length *= min(2, max(0.5, distanceM / draft.distanceM))
-            }
-            // 道はあるのに距離が合わないときは、地図に何度も問い合わせず、近いもので終える
-            if let best, shape >= 2 || error(best) <= tolerance * 3 { return best }
+        var length = distanceM / detour
+        for _ in 0..<3 {
+            guard !Task.isCancelled else { return nil }
+            let corners = corners(from: start, lengthM: length, through: place, variant: variant)
+            guard let draft = await connect([start] + corners + [start], through: place, road: road), draft.distanceM > 0 else { break }
+            if best.map({ error(draft) < error($0) }) ?? true { best = draft }
+            if error(draft) <= tolerance { break }
+            length *= min(2, max(0.5, distanceM / draft.distanceM))
         }
         return best
     }
@@ -73,7 +95,84 @@ public enum CoursePlanner {
     }
 }
 
+/// 選んでもらうルートの案
+public struct CoursePlan: Identifiable, Sendable {
+    public let id = UUID()
+    public let draft: CourseDraft
+    /// 同じ道を 2 度通る区間の長さ（片道分）
+    public let overlapM: Double
+    /// スタートから最も遠い地点の方角。北から東回りに 0〜7（45 度ごと）
+    public let direction: Int
+    private let samples: [Coordinate]
+
+    private static let stepM = 20.0
+
+    init(draft: CourseDraft) {
+        self.draft = draft
+        let samples = draft.path.sampled(every: Self.stepM)
+        self.samples = samples
+        // 続けて走る前後は、近くて当たり前なので比べない
+        let repeated = samples.indices.filter { i in samples.indices.contains { abs($0 - i) > 3 && samples[$0].isWithin(12, of: samples[i]) } }
+        overlapM = Double(repeated.count) * Self.stepM / 2
+        if let start = samples.first, let far = samples.max(by: { start.distance(to: $0) < start.distance(to: $1) }) {
+            direction = (Int((start.bearing(to: far) / (.pi / 4)).rounded()) + 8) % 8
+        } else {
+            direction = 0
+        }
+    }
+
+    /// 通る道がほとんど同じ。回る向きは問わない
+    func resembles(_ other: CoursePlan) -> Bool {
+        func covered(_ a: [Coordinate], by b: [Coordinate]) -> Bool {
+            Double(a.count { point in b.contains { $0.isWithin(40, of: point) } }) >= Double(a.count) * 0.8
+        }
+        return covered(samples, by: other.samples) && covered(other.samples, by: samples)
+    }
+}
+
+extension [Coordinate] {
+    /// 先頭から step ごとの地点。最後の地点も含める
+    func sampled(every step: Double) -> [Coordinate] {
+        guard var last = first else { return [] }
+        var result = [last], left = step
+        for next in dropFirst() {
+            var gap = last.distance(to: next)
+            while gap >= left, gap > 0 {
+                last = last.toward(next, by: left / gap)
+                result.append(last)
+                gap -= left
+                left = step
+            }
+            left -= gap
+            last = next
+        }
+        if result.last != last { result.append(last) }
+        return result
+    }
+
+    /// 先頭から meters まで。長さが足りなければ全体
+    func beginning(_ meters: Double) -> [Coordinate] {
+        var result = Array(prefix(1)), left = meters
+        for (from, to) in zip(self, dropFirst()) {
+            let gap = from.distance(to: to)
+            guard gap < left else { return result + [gap > 0 ? from.toward(to, by: left / gap) : to] }
+            result.append(to)
+            left -= gap
+        }
+        return result
+    }
+}
+
 extension Coordinate {
+    func toward(_ other: Coordinate, by ratio: Double) -> Coordinate {
+        Coordinate(lat: lat + (other.lat - lat) * ratio, lon: lon + (other.lon - lon) * ratio)
+    }
+
+    /// 何度も比べるため、離れていれば緯度だけで判断する
+    func isWithin(_ meters: Double, of other: Coordinate) -> Bool {
+        abs(lat - other.lat) * 111_000 <= meters && distance(to: other) <= meters
+    }
+
     /// 数十 km までの近い範囲で使う
     func moved(_ meters: Double, bearing: Double) -> Coordinate {
         let degrees = meters / 6_371_008.8 * 180 / .pi
