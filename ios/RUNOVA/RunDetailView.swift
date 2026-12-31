@@ -8,6 +8,7 @@ struct RunDetailView: View {
     let library: RunLibrary
     let status: ServerSync.Status?
     @State private var run: RunState?
+    @State private var shared: SharedRun?
 
     var body: some View {
         Group {
@@ -16,7 +17,10 @@ struct RunDetailView: View {
         .navigationTitle(summary.header.startedAt.runDate(in: summary.header.timeZone))
         .navigationBarTitleDisplayMode(.inline)
         // GPS ログを消すと控えが変わるので、読み直す
-        .task(id: summary) { if let loaded = await library.load(summary.header.id) { run = loaded } }
+        .task(id: summary) { if let loaded = await library.load(summary.header.id) { (run, shared) = (loaded, SharedRun(loaded)) } }
+        .toolbar {
+            if let shared { ShareLink(item: shared, preview: SharePreview("RUNOVAの記録", image: shared.preview)) }
+        }
     }
 }
 
@@ -82,7 +86,6 @@ private struct RunDetail: View {
         .contentMargins(.top, 8, for: .scrollContent)
         .monospacedDigit()
         .alert("削除できませんでした", isPresented: $deletionFailed) {} message: { Text("もう一度お試しください") }
-        .toolbar { ShareLink(item: library.file(for: run)) }
     }
 
     /// スコアと主な数値。スコアがなければ、距離を大きく見せる
@@ -182,6 +185,8 @@ private struct RunDetail: View {
                 if let first = run.batteries.first, let last = run.batteries.last {
                     LabeledContent("電池", value: "\(Int((first.level * 100).rounded()))% → \(Int((last.level * 100).rounded()))%")
                 }
+                ShareLink(item: library.file(for: run)) { Label("記録ファイルを取り出す", systemImage: "doc") }
+                Text("正確な位置と心拍数が含まれます。LINEなど、受け付けないアプリもあります。").font(.footnote).foregroundStyle(.secondary)
             }
         }
     }

@@ -7,6 +7,7 @@ CODE_SIGN_ENTITLEMENTS = Config/iPhone.entitlements
 INFOPLIST_KEY_NSHealthShareUsageDescription = ヘルスケアに保存したワークアウトに、走ったルートを付けるために使います。
 INFOPLIST_KEY_NSHealthUpdateUsageDescription = 走行をワークアウトとしてヘルスケアに保存するために使います。
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = 同じWi-FiにあるMacのサーバーにログインし、走行の記録を送るために使います。
+INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = 共有する画像を写真に保存するために使います。
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
