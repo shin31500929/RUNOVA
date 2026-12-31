@@ -71,9 +71,17 @@ func TestTimeline(t *testing.T) {
 	if south, north := line[0].([]any)[0].(float64), line[len(line)-1].([]any)[0].(float64); south < 35.68+200/111195. || north > 35.68+1800/111195. {
 		t.Errorf("端が見えている: %v から %v", south, north)
 	}
+	// 本人にだけは、出発地から到着地まで全体を見せる
+	st, got := e.json("GET", "/v1/timeline", a.access, nil)
+	e.want(200, "", st, got)
+	own := got["items"].([]any)[0].(object)
+	line = own["route"].([]any)[0].([]any)
+	if south, north := line[0].([]any)[0].(float64), line[len(line)-1].([]any)[0].(float64); own["run_id"] != ids[2] || south != 35.68 || north < 35.68+1990/111195. {
+		t.Errorf("本人に見せるルート = %v から %v", south, north)
+	}
 
 	// GPS ログを消すとルートだけが、記録を消すと投稿が消える
-	st, got := e.json("DELETE", "/v1/runs/"+ids[2]+"/gps", a.access, nil)
+	st, got = e.json("DELETE", "/v1/runs/"+ids[2]+"/gps", a.access, nil)
 	e.want(204, "", st, got)
 	st, got = e.json("DELETE", "/v1/runs/"+ids[0], a.access, nil)
 	e.want(204, "", st, got)

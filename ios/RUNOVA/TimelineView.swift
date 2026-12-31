@@ -91,10 +91,10 @@ private struct PostCard: View {
                     if let outline {
                         outline.stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)).padding(22)
                     } else {
-                        // 短い走行は全体が隠れる。黙って絵を消すと、故障に見える
+                        // ほかの人の短い走行は、全体が隠れる。黙って絵を消すと、故障に見える
                         VStack(spacing: 10) {
                             Image(systemName: "figure.run").font(.largeTitle).accessibilityHidden(true)
-                            Text("ルートは、出発地と到着地から離れた部分だけ表示します").font(.caption).multilineTextAlignment(.center)
+                            Text("表示できるルートがありません").font(.caption)
                         }
                         .foregroundStyle(.white.opacity(0.7))
                         .padding(22)

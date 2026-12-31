@@ -20,7 +20,7 @@ type Post struct {
 	MovingMs   int32         `json:"moving_ms"`
 	AvgPaceS   *float64      `json:"avg_pace_s"`
 	ScoreTotal *int32        `json:"score_total"`
-	Route      [][]run.Point `json:"route"` // 出発地と到着地のまわりは含めない。見せる部分がなければ null
+	Route      [][]run.Point `json:"route"` // 本人の投稿だけは全体。ほかの人の投稿では、出発地と到着地のまわりを含めない。見せる部分がなければ null
 }
 
 // Timeline は、自分と、フォローを承認してくれた人の走行を新しい順に最大 limit 件と、続きがあるときはその位置を返す。
@@ -57,12 +57,12 @@ func (s *Store) Timeline(ctx context.Context, userID uuid.UUID, after *Cursor, l
 			posts = posts[:limit]
 			next = &Cursor{posts[limit-1].StartedAt, posts[limit-1].RunID}
 		}
-		return addRoutes(ctx, tx, posts)
+		return addRoutes(ctx, tx, userID, posts)
 	})
 	return posts, next, err
 }
 
-func addRoutes(ctx context.Context, tx pgx.Tx, posts []Post) error {
+func addRoutes(ctx context.Context, tx pgx.Tx, viewerID uuid.UUID, posts []Post) error {
 	ids := make([]uuid.UUID, len(posts))
 	for i, p := range posts {
 		ids[i] = p.RunID
@@ -89,7 +89,11 @@ func addRoutes(ctx context.Context, tx pgx.Tx, posts []Post) error {
 		return nil
 	})
 	for i := range posts {
-		posts[i].Route = run.PublicRoute(segments[posts[i].RunID])
+		if posts[i].User.ID == viewerID {
+			posts[i].Route = run.OwnRoute(segments[posts[i].RunID])
+		} else {
+			posts[i].Route = run.PublicRoute(segments[posts[i].RunID])
+		}
 	}
 	return err
 }

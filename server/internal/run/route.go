@@ -19,7 +19,6 @@ const (
 // 見せる部分がなければ nil を返す。
 func PublicRoute(segments [][]Point) [][]Point {
 	var ends []Point
-	total := 0.0
 	for _, s := range segments {
 		if len(s) == 0 {
 			continue
@@ -28,15 +27,32 @@ func PublicRoute(segments [][]Point) [][]Point {
 			ends = []Point{s[0], s[0]}
 		}
 		ends[1] = s[len(s)-1]
-		for i := 1; i < len(s); i++ {
-			total += distance(s[i-1], s[i])
-		}
 	}
 	for i, p := range ends {
 		ends[i] = Point{math.Round(p[0]/hiddenGridDeg) * hiddenGridDeg, math.Round(p[1]/hiddenGridDeg) * hiddenGridDeg}
 	}
-	spacing := max(minSpacingM, total/maxRoutePoint)
+	return thin(segments, max(minSpacingM, length(segments)/maxRoutePoint), func(p Point) bool {
+		return distance(p, ends[0]) < hiddenRadiusM || distance(p, ends[1]) < hiddenRadiusM
+	})
+}
 
+// OwnRoute は、本人にだけ見せるルートを作る。どこも隠さず、点を間引く。
+// ほかの人に返すものには、必ず PublicRoute を使う。
+func OwnRoute(segments [][]Point) [][]Point {
+	return thin(segments, max(minSpacingM, length(segments)/maxRoutePoint), func(Point) bool { return false })
+}
+
+func length(segments [][]Point) (total float64) {
+	for _, s := range segments {
+		for i := 1; i < len(s); i++ {
+			total += distance(s[i-1], s[i])
+		}
+	}
+	return total
+}
+
+// thin は、hidden の点で線を切り、残りの点を spacing メートルごとに間引く。
+func thin(segments [][]Point, spacing float64, hidden func(Point) bool) [][]Point {
 	var out [][]Point
 	var line []Point
 	flush := func() {
@@ -47,7 +63,7 @@ func PublicRoute(segments [][]Point) [][]Point {
 	}
 	for _, s := range segments {
 		for i, p := range s {
-			if distance(p, ends[0]) < hiddenRadiusM || distance(p, ends[1]) < hiddenRadiusM {
+			if hidden(p) {
 				flush()
 				continue
 			}

@@ -37,6 +37,12 @@ func TestPublicRouteOfShortOrEmptyRun(t *testing.T) {
 	if r := PublicRoute([][]Point{{{35, 139}, {35.001, 139}}}); r != nil {
 		t.Errorf("近所だけの走行 = %v", r)
 	}
+	if r := OwnRoute([][]Point{{{35, 139}, {35.00001, 139}, {35.001, 139}}}); len(r) != 1 || len(r[0]) != 2 || r[0][0] != (Point{35, 139}) {
+		t.Errorf("本人に見せる近所だけの走行 = %v", r)
+	}
+	if r := OwnRoute(nil); r != nil {
+		t.Errorf("本人に見せる位置なし = %v", r)
+	}
 	if r := PublicRoute(nil); r != nil {
 		t.Errorf("位置なし = %v", r)
 	}
