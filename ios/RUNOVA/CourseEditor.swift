@@ -337,7 +337,7 @@ struct CourseEditor: View {
 
     private func condition(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
         VStack(spacing: 0) {
-            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             picker().fixedSize()
         }
         .frame(maxWidth: .infinity)
