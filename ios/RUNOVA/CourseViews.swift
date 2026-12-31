@@ -2,37 +2,66 @@ import MapKit
 import RunCore
 import SwiftUI
 
-/// 「走る」タブに置く、ルートの選択
+/// 「走る」タブの先頭に置く、ルートのカード。
+/// 選んでいなければ、近くの地図を見せてルート作成へ誘う。選んでいれば、そのルートを見せる
 struct CourseSection: View {
     let courses: CourseLibrary
-    /// 希望に距離がないとき、ルートの距離に使う
+    /// 希望に距離がないとき、ルートの長さに使う
     let goal: Goal
     let onCreate: () -> Void
 
     var body: some View {
         Section {
             if let course = courses.selected {
-                Map(initialPosition: .rect(course.path.mapRect), interactionModes: []) { CourseLine(path: course.path) }
-                    .id(course.id)
-                    .frame(height: 150)
-                    .allowsHitTesting(false)
-                    .listRowInsets(EdgeInsets())
-                    .accessibilityHidden(true)
-            }
-            if courses.courses.isEmpty {
-                Button(action: onCreate) { Label("ルートを作る", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
+                card(title: course.name, detail: "\(Format.km(course.distanceM)) km") {
+                    Map(initialPosition: .rect(course.path.mapRect), interactionModes: []) { CourseLine(path: course.path) }.id(course.id)
+                }
+                .listRowInsets(EdgeInsets())
+                .accessibilityElement(children: .combine)
+                Button("新しいルートを作る", systemImage: "plus", action: onCreate)
             } else {
-                NavigationLink { CourseList(courses: courses, goal: goal) } label: {
-                    if let course = courses.selected {
-                        LabeledContent(course.name, value: "\(Format.km(course.distanceM)) km").monospacedDigit()
-                    } else {
-                        LabeledContent("ルート", value: "なし")
+                Button(action: onCreate) {
+                    card(title: "ルートを作る", detail: "\(lengthText)のルートを3案から選べます", showsPlus: true) {
+                        Map(initialPosition: .userLocation(fallback: .automatic), interactionModes: []) { UserAnnotation() }
                     }
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("ルートを作る")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onCreate() }
             }
-        } header: {
-            Text("ルート")
+            if !courses.courses.isEmpty {
+                NavigationLink { CourseList(courses: courses, goal: goal) } label: {
+                    LabeledContent { Text("\(courses.courses.count)件") } label: { Label("保存したルート", systemImage: "list.bullet") }
+                }
+            }
         }
+    }
+
+    private var lengthText: String {
+        switch goal.target {
+        case .distance(let meters): "\(Format.km(meters)) km"
+        case .duration(let seconds): "\(seconds / 60)分"
+        }
+    }
+
+    private func card(title: String, detail: String, showsPlus: Bool = false, @ViewBuilder map: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            map().allowsHitTesting(false).accessibilityHidden(true).frame(height: 140)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.title3.bold()).lineLimit(1)
+                    Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer()
+                if showsPlus { Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.white, .tint) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .contentShape(.rect)
     }
 }
 

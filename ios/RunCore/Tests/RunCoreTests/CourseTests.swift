@@ -89,23 +89,62 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         return [from, middle, to]
     }
     for variant in 0..<6 {
-        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding))
+        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding).draft)
         #expect(abs(draft.distanceM - 5000) <= 250 && draft.isLoop && draft.canSave && draft.points.count == 4)
 
         let place = north(900)
-        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding))
+        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding).draft)
         #expect(abs(passing.distanceM - 5000) <= 250 && passing.points.contains(place) && passing.isLoop)
     }
     #expect(CoursePlanner.canPass(north(900), from: start, distanceM: 5000))
     #expect(!CoursePlanner.canPass(north(3000), from: start, distanceM: 5000) && !CoursePlanner.canPass(north(10), from: start, distanceM: 5000))
 }
 
-@Test func plannerTurnsAwayFromTheSea() async throws {
+@Test func plannerTurnsAwayFromTheSea() async {
     // 北には道がない
     let coast: CoursePlanner.Road = { from, to in max(from.lat, to.lat) > north(100).lat ? nil : [from, to] }
-    let draft = try #require(await CoursePlanner.loop(from: north(0), distanceM: 3000, through: nil, variant: 0, road: coast))
-    #expect(draft.path.allSatisfy { $0.lat <= north(100).lat } && draft.isLoop)
-    #expect(await CoursePlanner.loop(from: north(0), distanceM: 3000, through: nil, variant: 0) { _, _ in nil } == nil)
+    let plans = await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil, road: coast).plans
+    #expect(plans.count == 3 && plans.allSatisfy { $0.draft.isLoop && $0.draft.path.allSatisfy { $0.lat <= north(100).lat } })
+    #expect(await CoursePlanner.plans(from: north(0), distanceM: 3000, through: nil) { _, _ in nil }.plans.isEmpty)
+}
+
+@Test func threePlansDiffer() async {
+    let straight: CoursePlanner.Road = { from, to in [from, to] }
+    for place in [nil, north(900)] {
+        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, road: straight)
+        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, variant: next, avoiding: first, road: straight)
+        #expect(first.count == 3 && second.count == 3)
+        #expect((first + second).allSatisfy { abs($0.draft.distanceM - 5000) <= 250 && $0.overlapM < 100 })
+        for (index, plan) in first.enumerated() {
+            #expect(!(first[(index + 1)...] + second).contains(where: plan.resembles))
+        }
+    }
+}
+
+@Test func plannerStopsWhenRoadsCannotBeRead() async {
+    // 7 回調べたところで、使えなくなる
+    actor Limit {
+        var calls = 0
+        func use() throws { calls += 1; if calls > 7 { throw CancellationError() } }
+    }
+    let limit = Limit()
+    let road: CoursePlanner.Road = { from, to in try await limit.use(); return [from, to] }
+    let (plans, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, road: road)
+    #expect(!plans.isEmpty)
+    #expect(await limit.calls <= 18) // 3 案を、長さを直して 2 度ずつ調べるまで
+    let (none, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, variant: 3, road: road)
+    #expect(none.isEmpty && next == 3)
+}
+
+@Test func plansShowTheOverlapAndDirection() throws {
+    // 東へ 1km 行って、同じ道を戻る
+    let east = north(0).moved(1000, bearing: .pi / 2)
+    var draft = CourseDraft()
+    draft.add(north(0), searchesRoad: false)
+    draft.add(east, searchesRoad: false)
+    draft.add(north(0), searchesRoad: false)
+    let plan = CoursePlan(draft: draft)
+    #expect(abs(plan.overlapM - 1000) < 80 && plan.direction == 2)
 }
 
 @Test func plannedCourseSkipsDeadEnds() throws {
@@ -117,13 +156,13 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         draft.resolve(try #require(going).id, road: [north(0), north(300), north(350), north(400)])
         let east = Coordinate(lat: north(300).lat, lon: 139.71)
         let coming = draft.add(east, searchesRoad: true)
-        draft.resolve(try #require(coming).id, road: [north(400), north(350), north(300), east])
+        draft.resolve(try #require(coming).id, road: [north(400), north(370), north(300), east]) // 同じ道でも、点の置き方は違う
         return draft
     }
     var draft = try made()
     let before = draft.distanceM
     draft.trimSpurs(keeping: nil)
-    #expect(abs(before - draft.distanceM - 200) < 0.1 && draft.points[1] == north(300) && draft.points.count == 3)
+    #expect(abs(before - draft.distanceM - 200) < 0.1 && draft.points[1].distance(to: north(300)) < 0.5 && draft.points.count == 3)
 
     var kept = try made()
     kept.trimSpurs(keeping: north(400))

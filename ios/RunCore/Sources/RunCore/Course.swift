@@ -90,12 +90,21 @@ public struct CourseDraft: Equatable, Sendable {
     mutating func trimSpurs(keeping place: Coordinate?) {
         guard legs.count > 1 else { return }
         for index in legs.indices.dropLast() where legs[index].to != place {
-            let coming = legs[index].path, going = legs[index + 1].path
-            var shared = 0
-            while shared + 1 < min(coming.count, going.count) - 1, coming[coming.count - 2 - shared].distance(to: going[shared + 1]) < 5 { shared += 1 }
-            guard shared > 0 else { continue }
-            legs[index].path.removeLast(shared)
-            legs[index + 1].path.removeFirst(shared)
+            // 地点から、来た道を戻る向きと、次へ進む向きに同じだけ進み、並んでいる間は同じ道とみなす。
+            // 地図の線は、同じ道でも点の置き方が違うことがあるため、点どうしでは比べない
+            let step = 10.0, back = Array(legs[index].path.reversed()), ahead = legs[index + 1].path
+            var near = 0, exact = 0
+            for (count, pair) in zip(back.sampled(every: step), ahead.sampled(every: step)).enumerated() {
+                let gap = pair.0.distance(to: pair.1)
+                guard gap <= 15 else { break }
+                near = count
+                if gap <= 3 { exact = count }
+            }
+            let shared = Double(exact > 1 ? exact : near) * step
+            let backLength = back.length, aheadLength = ahead.length
+            guard shared >= step * 2, shared < backLength, shared < aheadLength else { continue }
+            legs[index].path = Array(back.reversed()).beginning(backLength - shared)
+            legs[index + 1].path = Array(Array(ahead.reversed()).beginning(aheadLength - shared).reversed())
             legs[index].to = legs[index].path.last!
         }
     }
