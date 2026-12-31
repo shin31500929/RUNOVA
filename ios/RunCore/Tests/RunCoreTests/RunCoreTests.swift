@@ -196,7 +196,10 @@ private func temporaryStore() throws -> RunStore {
     try Data(outdated.utf8).write(to: cache)
     #expect(summary() == expected)
 
+    // 一覧に描くルートは間引く。GPS ログを消したら、控えにも残さない
+    #expect(expected.route.first.map { (2...121).contains($0.count) } == true)
     try store.deleteRoute(id)
+    #expect(summary()?.route == [])
     #expect(summary()?.isRouteDeleted == true && summary()?.distanceM == expected.distanceM && summary()?.score == expected.score)
     // 消した記録は、控えにも残さない
     try store.delete(id)

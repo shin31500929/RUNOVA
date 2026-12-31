@@ -26,7 +26,7 @@ private struct TimelineList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 36) {
+            LazyVStack(spacing: 12) {
                 if social.timelineFailed, !social.posts.isEmpty {
                     Label("新しい投稿を読み込めませんでした", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -36,6 +36,7 @@ private struct TimelineList: View {
             }
             .padding(.vertical, 8)
         }
+        .background(Color(.systemGroupedBackground))
         .overlay {
             if social.posts.isEmpty {
                 if social.timelineFailed {
@@ -76,7 +77,7 @@ private struct PostCard: View {
     let social: Social
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 RemoteAvatar(id: post.user.id, version: post.user.avatarUrl, size: 36, social: social)
                 VStack(alignment: .leading, spacing: 0) {
@@ -84,25 +85,23 @@ private struct PostCard: View {
                     Text(post.startedAt.runDate(in: post.timeZone)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Color(.splashBackground)
-                .aspectRatio(outline == nil ? 2.5 : 1.25, contentMode: .fit)
-                .overlay {
-                    if let outline {
-                        outline.stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                            .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 72)
+            if let outline {
+                Color(.splashBackground)
+                    .aspectRatio(1.9, contentMode: .fit)
+                    .overlay {
+                        outline.stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)).padding(22)
                     }
-                }
-                .overlay(alignment: .bottomLeading) {
-                    Distance(meters: post.distanceM, size: .largeTitle).foregroundStyle(.white).padding()
-                }
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .clipShape(.rect(cornerRadius: 20))
-            HStack(spacing: 28) {
+                    .clipShape(.rect(cornerRadius: 16))
+            }
+            FigureColumns {
+                Figure(name: "距離", value: Format.km(post.distanceM), unit: "km")
                 Figure(name: "時間", value: Format.duration(ms: post.movingMs))
-                Figure(name: "平均ペース", value: "\(Format.pace(post.avgPaceS)) /km")
-                if let score = post.scoreTotal { Figure(name: "スコア", value: "\(score)点") }
+                Figure(name: "平均ペース", value: Format.pace(post.avgPaceS), unit: "/km")
+                if let score = post.scoreTotal { Figure(name: "スコア", value: "\(score)", unit: "点") }
             }
         }
+        .padding(16)
+        .card()
         .padding(.horizontal)
         .accessibilityElement(children: .combine)
     }

@@ -69,4 +69,14 @@ public enum Stats {
         }
         return buckets
     }
+
+    /// 週の各日に走った距離。月曜から 7 日分
+    public static func dailyDistances(of runs: [RunSummary], in week: StatsBucket) -> [Double] {
+        var days = Array(repeating: 0.0, count: 7)
+        for run in runs {
+            let day = day(of: run.header.startedAt, in: TimeZone(identifier: run.header.timeZone) ?? .gmt)
+            if let i = calendar.dateComponents([.day], from: week.start, to: day).day, days.indices.contains(i), day >= week.start { days[i] += run.distanceM }
+        }
+        return days
+    }
 }

@@ -9,35 +9,38 @@ struct CourseSection: View {
     /// 希望に距離がないとき、ルートの長さに使う
     let goal: Goal
     let onCreate: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Section {
-            if let course = courses.selected {
-                card(title: course.name, detail: "\(Format.km(course.distanceM)) km") {
-                    Map(initialPosition: .rect(course.path.mapRect), interactionModes: []) { CourseLine(path: course.path) }.id(course.id)
-                }
-                .listRowInsets(EdgeInsets())
-                .accessibilityElement(children: .combine)
-                Button("新しいルートを作る", systemImage: "plus", action: onCreate)
-            } else {
-                Button(action: onCreate) {
-                    card(title: "ルートを作る", detail: "\(lengthText)のルートを3案から選べます", showsPlus: true) {
-                        Map(initialPosition: .userLocation(fallback: .automatic), interactionModes: []) { UserAnnotation() }
-                    }
-                }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets())
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("ルートを作る")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { onCreate() }
-            }
-            if !courses.courses.isEmpty {
-                NavigationLink { CourseList(courses: courses, goal: goal) } label: {
-                    LabeledContent { Text("\(courses.courses.count)件") } label: { Label("保存したルート", systemImage: "list.bullet") }
+        if let course = courses.selected {
+            card(title: course.name, detail: "\(Format.km(course.distanceM)) km", mapHeight: 270) {
+                Map(initialPosition: .rect(course.path.mapRect), interactionModes: []) { CourseLine(path: course.path) }.id(course.id)
+            } actions: {
+                HStack(spacing: 8) {
+                    Button("新しく作る", systemImage: "plus", action: onCreate).accessibilityLabel("新しいルートを作る")
+                    savedLink("保存 \(courses.courses.count)件")
                 }
             }
+        } else {
+            Button(action: onCreate) {
+                card(title: "ルートを作る", detail: "\(lengthText)のルートを3案から選べます", mapHeight: 168) {
+                    Map(initialPosition: .userLocation(fallback: .automatic), interactionModes: []) { UserAnnotation() }
+                } actions: {
+                    Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.white, .tint)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("ルートを作る")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onCreate() }
+            if !courses.courses.isEmpty { savedLink("保存したルート \(courses.courses.count)件").buttonStyle(CapsuleButtonStyle()) }
         }
+    }
+
+    private func savedLink(_ title: String) -> some View {
+        NavigationLink { CourseList(courses: courses, goal: goal) } label: { Label(title, systemImage: "list.bullet") }
+            .accessibilityLabel("保存したルート、\(courses.courses.count)件")
     }
 
     private var lengthText: String {
@@ -47,21 +50,40 @@ struct CourseSection: View {
         }
     }
 
-    private func card(title: String, detail: String, showsPlus: Bool = false, @ViewBuilder map: () -> some View) -> some View {
-        VStack(spacing: 0) {
-            map().allowsHitTesting(false).accessibilityHidden(true).frame(height: 140)
-            HStack {
+    private func card(title: String, detail: String, mapHeight: CGFloat, @ViewBuilder map: () -> some View, @ViewBuilder actions: () -> some View) -> some View {
+        // 大きな文字では、名前の下にボタンを置く
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(spacing: 0) {
+            map().allowsHitTesting(false).accessibilityHidden(true).frame(height: mapHeight)
+            layout {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.title3.bold()).lineLimit(1)
+                    Text(title).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.8)
                     Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                Spacer()
-                if showsPlus { Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.white, .tint) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                actions().buttonStyle(CapsuleButtonStyle())
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+        .card()
         .contentShape(.rect)
+    }
+}
+
+/// カードの中に置く、淡い色の小さなボタン
+private struct CapsuleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.titleAndIcon)
+            .font(.footnote.weight(.semibold)).lineLimit(1).fixedSize()
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(.tint.opacity(0.12), in: .capsule)
+            .contentShape(.capsule)
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
@@ -125,8 +147,14 @@ private struct CourseList: View {
 /// 計測中に見る、選んだルートと今いる場所
 struct CourseMap: View {
     let course: Course
-    @State private var position = MapCameraPosition.userLocation(fallback: .automatic)
-    @State private var showsAll = false
+    @State private var position: MapCameraPosition
+    @State private var showsAll = true
+
+    /// 選んだルートが必ず見えるよう、全体を出した状態で始める
+    init(course: Course) {
+        self.course = course
+        _position = State(initialValue: .rect(course.path.mapRect))
+    }
 
     var body: some View {
         Map(position: $position) {

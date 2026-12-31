@@ -6,32 +6,9 @@ struct GoalPicker: View {
     @Binding var goal: Goal
 
     var body: some View {
-        Picker("種類", selection: isDistance) {
-            Text("距離").tag(true)
-            Text("時間").tag(false)
-        }
-        switch goal.target {
-        case .distance(let meters):
-            Picker("距離", selection: Binding(get: { Int(meters) }, set: { goal.target = .distance(meters: Double($0)) })) {
-                ForEach(distances(including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
-            }
-        case .duration(let seconds):
-            Picker("時間", selection: Binding(get: { seconds }, set: { goal.target = .duration(seconds: $0) })) {
-                ForEach(Array(stride(from: 5, through: 300, by: 5)), id: \.self) { Text("\($0)分").tag($0 * 60) }
-            }
-        }
+        GoalKindPicker(goal: $goal)
+        GoalAmountPicker(goal: $goal)
         PacePicker(title: "目標ペース", paceS: $goal.paceS)
-    }
-
-    /// ルートの距離など、500m 刻みでない値が入っていれば加える
-    private func distances(including meters: Int) -> [Int] { Set(stride(from: 500, through: 42_000, by: 500)).union([meters]).sorted() }
-
-    private var isDistance: Binding<Bool> {
-        Binding {
-            if case .distance = goal.target { true } else { false }
-        } set: {
-            goal.target = $0 ? .distance(meters: 5000) : .duration(seconds: 1800)
-        }
     }
 
     private static let key = "lastGoal"
@@ -51,6 +28,46 @@ struct GoalPicker: View {
     static func remember(_ goal: Goal) {
         UserDefaults.standard.set(try? JSONEncoder().encode(goal), forKey: key)
     }
+}
+
+/// 距離と時間のどちらを目標にするか
+struct GoalKindPicker: View {
+    @Binding var goal: Goal
+
+    var body: some View {
+        Picker("種類", selection: isDistance) {
+            Text("距離").tag(true)
+            Text("時間").tag(false)
+        }
+    }
+
+    private var isDistance: Binding<Bool> {
+        Binding {
+            if case .distance = goal.target { true } else { false }
+        } set: {
+            goal.target = $0 ? .distance(meters: 5000) : .duration(seconds: 1800)
+        }
+    }
+}
+
+struct GoalAmountPicker: View {
+    @Binding var goal: Goal
+
+    var body: some View {
+        switch goal.target {
+        case .distance(let meters):
+            Picker("距離", selection: Binding(get: { Int(meters) }, set: { goal.target = .distance(meters: Double($0)) })) {
+                ForEach(distances(including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
+            }
+        case .duration(let seconds):
+            Picker("時間", selection: Binding(get: { seconds }, set: { goal.target = .duration(seconds: $0) })) {
+                ForEach(Array(stride(from: 5, through: 300, by: 5)), id: \.self) { Text("\($0)分").tag($0 * 60) }
+            }
+        }
+    }
+
+    /// ルートの距離など、500m 刻みでない値が入っていれば加える
+    private func distances(including meters: Int) -> [Int] { Set(stride(from: 500, through: 42_000, by: 500)).union([meters]).sorted() }
 }
 
 struct PacePicker: View {

@@ -8,6 +8,7 @@ struct RunRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            thumbnail
             VStack(alignment: .leading, spacing: 4) {
                 Distance(meters: run.distanceM, size: .title2)
                 Text("\(Format.duration(ms: run.movingMs)) · \(Format.pace(run.averagePaceS)) /km").font(.subheadline.monospacedDigit())
@@ -27,6 +28,21 @@ struct RunRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// ルートの形。位置がない記録では、走る人の形を出す
+    private var thumbnail: some View {
+        Color(.splashBackground)
+            .overlay {
+                if let outline = RouteOutline(run.route.map { $0.map { ($0.lat, $0.lon) } }) {
+                    outline.stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)).padding(12)
+                } else {
+                    Image(systemName: "figure.run").font(.title3).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .frame(width: 68, height: 68)
+            .clipShape(.rect(cornerRadius: 14))
+            .accessibilityHidden(true)
     }
 }
 

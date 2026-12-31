@@ -42,35 +42,25 @@ private struct RunDetail: View {
                 .listRowInsets(EdgeInsets())
             }
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    Distance(meters: run.distanceM, size: .largeTitle)
-                    HStack(spacing: 28) {
-                        Figure(name: "時間", value: Format.duration(ms: run.movingMs))
-                        Figure(name: "平均ペース", value: "\(Format.pace(run.averagePaceS)) /km")
-                        Figure(name: "目標", value: run.goalReached ? "達成" : "途中終了")
-                    }
-                }
-                .padding(.vertical, 8)
-                if !run.heartRates.isEmpty {
-                    LabeledContent("平均心拍数", value: "\(run.heartRates.map(\.bpm).reduce(0, +) / run.heartRates.count) bpm")
-                }
-                if !run.cadences.isEmpty {
-                    LabeledContent("平均ケイデンス", value: "\(Int(run.cadences.map(\.spm).reduce(0, +)) / run.cadences.count) spm")
-                }
-                if let status { LabeledContent("サーバー", value: status.label.text) }
+                result.padding(.vertical, 8)
             }
-            Section("スコア") {
-                if let score = run.score {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("\(score.total)").font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        Text("/ 100点").font(.subheadline).foregroundStyle(.secondary)
+            if !run.heartRates.isEmpty || !run.cadences.isEmpty {
+                HStack(spacing: 12) {
+                    if !run.heartRates.isEmpty {
+                        average("平均心拍数", run.heartRates.map(\.bpm).reduce(0, +) / run.heartRates.count, "bpm")
                     }
-                    .accessibilityElement(children: .combine)
+                    if !run.cadences.isEmpty {
+                        average("平均ケイデンス", Int(run.cadences.map(\.spm).reduce(0, +)) / run.cadences.count, "spm")
+                    }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            if let score = run.score {
+                Section("スコアの内訳") {
                     ScoreRow(name: "ペース維持", points: score.pace, full: 70)
                     ScoreRow(name: "安定性", points: score.stability, full: 20)
                     ScoreRow(name: "目標達成度", points: score.goal, full: 10)
-                } else {
-                    Text("1 km未満の記録にはスコアが付きません").foregroundStyle(.secondary)
                 }
             }
             let splits = run.splits
@@ -88,13 +78,59 @@ private struct RunDetail: View {
             diagnostics
             deletion
         }
+        .listSectionSpacing(12)
+        .contentMargins(.top, 8, for: .scrollContent)
         .monospacedDigit()
         .alert("削除できませんでした", isPresented: $deletionFailed) {} message: { Text("もう一度お試しください") }
         .toolbar { ShareLink(item: library.file(for: run)) }
     }
 
+    /// スコアと主な数値。スコアがなければ、距離を大きく見せる
+    private var result: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(run.score == nil ? "距離" : "スコア").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    if let score = run.score {
+                        HeroFigure(value: "\(score.total)", unit: "/ 100点")
+                    } else {
+                        HeroFigure(value: Format.km(run.distanceM), unit: "km")
+                    }
+                }
+                Spacer()
+                Text(run.goalReached ? "目標達成" : "途中終了")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(run.goalReached ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(run.goalReached ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(Color(.tertiarySystemFill)), in: .capsule)
+            }
+            if run.score == nil { Text("1 km未満の記録にはスコアが付きません").font(.footnote).foregroundStyle(.secondary) }
+            Divider()
+            FigureColumns {
+                if run.score != nil { Figure(name: "距離", value: Format.km(run.distanceM), unit: "km") }
+                Figure(name: "時間", value: Format.duration(ms: run.movingMs))
+                Figure(name: "平均ペース", value: Format.pace(run.averagePaceS), unit: "/km")
+            }
+        }
+    }
+
+    private func average(_ name: String, _ value: Int, _ unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.footnote).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(value)").font(.title2.bold())
+                Text(unit).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .accessibilityElement(children: .combine)
+    }
+
     private var deletion: some View {
         Section {
+            if let status { LabeledContent("サーバー", value: status.label.text) }
             if run.isRouteDeleted {
                 LabeledContent("GPSログ", value: "削除済み")
             } else {
