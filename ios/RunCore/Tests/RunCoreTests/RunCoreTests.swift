@@ -371,3 +371,28 @@ private func savedRun(in store: RunStore) throws -> UUID {
     try store.restore(events, owner: user, as: copy)
     #expect(store.load(id) == nil)
 }
+
+@Test func publicRouteHidesBothEnds() {
+    // 出発地を少しずつ変えても、実際の出発地と到着地から 200m 以内は決して見せない
+    for i in 0..<50 {
+        let home = Coordinate(lat: 35.68 + Double(i) * 0.000137, lon: 139.75 + Double(i) * 0.000211)
+        func fix(_ ms: Int, _ meters: Double, _ lon: Double) -> Event {
+            .fix(Fix(ms: ms, lat: home.lat + meters / 111_195, lon: home.lon + lon, alt: 10, acc: 5))
+        }
+        // 北へ 2km 走り、止まっている間に 200m 離れた道へ移って、家の近くへ戻る
+        var events = (0..<1000).map { fix($0 * 1000, Double($0) * 2, 0) }
+        events += [.pause(ms: 1_000_000), .resume(ms: 1_100_000)]
+        events += (0..<1000).map { fix(1_100_000 + $0 * 1000, 2000 - Double($0) * 2, 0.0022) }
+        events.append(.end(ms: 2_100_000))
+        let run = state(events), route = run.publicRoute
+        let ends = [home, Coordinate(lat: home.lat + 2 / 111_195, lon: home.lon + 0.0022)]
+        #expect(run.segments.count == 2 && route.count == 2)
+        #expect((100...310).contains(route.joined().count))
+        #expect(route.joined().allSatisfy { point in ends.allSatisfy { $0.distance(to: point) >= 199 } })
+    }
+}
+
+@Test func publicRouteOfShortOrEmptyRunIsEmpty() {
+    #expect(state((0...60).map { fix(Double($0), Double($0) * 3) } + [.end(ms: 60_000)]).publicRoute.isEmpty)
+    #expect(state([.end(ms: 1000)]).publicRoute.isEmpty)
+}
