@@ -8,9 +8,14 @@ public enum CoursePlanner {
     public enum Kind: Sendable, Equatable {
         /// スタートに戻る
         case loop
-        /// 戻らない。ゴールは長さに合わせて決める
-        case oneWay
+        /// 戻らない。ゴールがなければ、長さに合わせて決める。ゴールがあれば、長さは問わない
+        case oneWay(to: Coordinate?)
     }
+
+    /// ゴールまでの行き方。回り道の長さと、ふくらむ向き。1 つ目はいちばん近い道
+    private static let ways: [(ratio: Double, angle: Double)] = [
+        (1, 0), (1.15, 90), (1.15, -90), (1.3, 90), (1.3, -90), (1.3, 30), (1.3, -30), (1.3, 150), (1.3, -150), (1.5, 90), (1.5, -90),
+    ]
 
     /// 道のりは、直線で結んだ長さよりこのくらい長い。最初の見当に使い、実際の道のりを見て直す
     private static let detour = 1.3
@@ -31,17 +36,20 @@ public enum CoursePlanner {
         return number(before: "m|ﾒｰﾄﾙ").map { .distance(meters: $0) }
     }
 
-    /// その場所を通っても、希望の距離に収まるか。周回なら戻る分も入れる
+    /// その場所を通っても、希望の距離に収まるか。周回なら戻る分も入れる。ゴールが決まっていれば、まっすぐ行く倍までの回り道にする
     public static func canPass(_ place: Coordinate, from start: Coordinate, distanceM: Double, kind: Kind = .loop) -> Bool {
         let away = start.distance(to: place)
+        if case .oneWay(let goal?) = kind { return away >= 50 && place.distance(to: goal) >= 50 && away + place.distance(to: goal) <= start.distance(to: goal) * 2 }
         return away >= 50 && away * (kind == .loop ? 2 : 1) * detour <= distanceM
     }
 
-    /// 地図に描く形の違う案を、多くて count 件作る。同じ道の重なりが短い順。
+    /// 地図に描く形の違う案を、多くて count 件作る。同じ道の重なりが短い順。ゴールが決まっていれば、近い順。
     /// 結果の next を次の variant に渡すと別の案になる。shown（いま見せている案）と似たものは出さない
     public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, kind: Kind = .loop, variant: Int = 0,
                              avoiding shown: [CoursePlan] = [], count: Int = 3, road: @escaping Road) async -> (plans: [CoursePlan], next: Int) {
         var good: [CoursePlan] = [], poor: [CoursePlan] = []
+        let hasGoal = if case .oneWay(_?) = kind { true } else { false }
+        func gap(_ plan: CoursePlan) -> Double { hasGoal ? 0 : abs(plan.draft.distanceM - distanceM) }
         var next = variant, isDown = false
         // 海や川で道がつながらない向きや、似た形になる向きがあれば、次の向きで補う
         for turn in 0..<4 where good.count < count && !isDown {
@@ -62,13 +70,13 @@ public enum CoursePlanner {
             isDown = made.contains { $0.2 }
             next = variants.upperBound
             for plan in made.sorted(by: { $0.0 < $1.0 }).compactMap(\.1) where !(shown + good + poor).contains(where: plan.resembles) {
-                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerances.last!, plan.overlapM <= distanceM * 0.2 { good.append(plan) } else { poor.append(plan) }
+                if gap(plan) <= distanceM * tolerances.last!, plan.overlapM <= plan.draft.distanceM * 0.2 { good.append(plan) } else { poor.append(plan) }
             }
         }
         // 足りなければ、距離の合わない案や、ほとんど往復になる案のうち、ましなもので補う
-        func fault(_ plan: CoursePlan) -> Double { abs(plan.draft.distanceM - distanceM) + plan.overlapM }
+        func fault(_ plan: CoursePlan) -> Double { gap(plan) + plan.overlapM }
         poor.sort { fault($0) < fault($1) }
-        let plans = (good + poor.prefix(count - good.count)).sorted { $0.overlapM < $1.overlapM }
+        let plans = (good + poor.prefix(count - good.count)).sorted { hasGoal ? $0.draft.distanceM < $1.draft.distanceM : $0.overlapM < $1.overlapM }
         // 1 つもできなければ、もう一度試せるように進めない
         return (plans, plans.isEmpty && isDown ? variant : next)
     }
@@ -77,19 +85,27 @@ public enum CoursePlanner {
     /// place があれば必ず通る。variant を変えると、向きや、ふくらむ場所が変わる
     static func corners(from start: Coordinate, lengthM: Double, through place: Coordinate?, variant: Int) -> [Coordinate] {
         let first = place ?? start.moved(lengthM / 3, bearing: Double(variant) * 137.5 * .pi / 180)
-        // もう 1 つの地点は、スタートと first を焦点とする楕円の上に置く。どこに置いても周の長さは同じ
-        let side = start.distance(to: first), long = max(side, lengthM - side) / 2, short = sqrt(max(0, long * long - side * side / 4))
+        // もう 1 つの地点は、どこに置いても周の長さが同じになる
         let angles: [Double] = place == nil ? [90, -90] : [90, -90, 35, -35, 145, -145]
-        let angle = angles[variant % angles.count] * .pi / 180, bearing = start.bearing(to: first)
-        let second = start.moved(side / 2 + long * cos(angle), bearing: bearing).moved(short * sin(angle), bearing: bearing + .pi / 2)
-        return [first, second]
+        return [first, ellipse(start, first, lengthM: lengthM - start.distance(to: first), angle: angles[variant % angles.count])]
+    }
+
+    /// a と b を焦点とする楕円の上の地点。a から b まで、そこを通って行くと lengthM になる。angle は中心から見た向きで、0 が b の側
+    private static func ellipse(_ a: Coordinate, _ b: Coordinate, lengthM: Double, angle: Double) -> Coordinate {
+        let side = a.distance(to: b), long = max(side, lengthM) / 2, short = sqrt(max(0, long * long - side * side / 4))
+        let angle = angle * .pi / 180, bearing = a.bearing(to: b)
+        return a.moved(side / 2 + long * cos(angle), bearing: bearing).moved(short * sin(angle), bearing: bearing + .pi / 2)
     }
 
     /// スタートの後に通る地点。最後がゴール
     private static func stops(from start: Coordinate, lengthM: Double, through place: Coordinate?, kind: Kind, variant: Int) -> [Coordinate] {
         switch kind {
         case .loop: return corners(from: start, lengthM: lengthM, through: place, variant: variant) + [start]
-        case .oneWay:
+        case .oneWay(let goal?):
+            let way = ways[variant % ways.count], from = place ?? start
+            let via = way.ratio > 1 ? [ellipse(from, goal, lengthM: from.distance(to: goal) * way.ratio, angle: way.angle)] : []
+            return (place.map { [$0] } ?? []) + via + [goal]
+        case .oneWay(nil):
             guard let place else { return [start.moved(lengthM, bearing: Double(variant) * 137.5 * .pi / 180)] }
             // 場所を過ぎてから、来た方へは戻らずに、残りの長さだけ進む
             let angles: [Double] = [0, 70, -70, 35, -35, 105, -105]
@@ -111,6 +127,7 @@ public enum CoursePlanner {
             do { made = try await connect([start] + stops, through: place, road: road) } catch { return (best, true) }
             guard let draft = made, draft.distanceM > 0 else { break }
             if best.map({ error(draft) < error($0) }) ?? true { best = draft }
+            if case .oneWay(_?) = kind { break } // 長さは問わない
             if error(draft) <= tolerance { break }
             length *= min(2, max(0.5, distanceM / draft.distanceM))
         }

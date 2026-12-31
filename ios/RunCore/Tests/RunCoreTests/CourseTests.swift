@@ -128,8 +128,8 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         return [from, from.moved(half, bearing: bearing).moved(half * sqrt(1.5 * 1.5 - 1), bearing: bearing + .pi / 2), to]
     }
     for place in [nil, north(900)] {
-        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay, road: winding)
-        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay, variant: next, avoiding: first, road: winding)
+        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay(to: nil), road: winding)
+        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay(to: nil), variant: next, avoiding: first, road: winding)
         #expect(first.count == 3 && second.count == 3)
         for plan in first + second {
             let goal = plan.draft.points.last!
@@ -139,7 +139,26 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         }
     }
     // 戻らない分、遠い場所も通れる
-    #expect(CoursePlanner.canPass(north(3000), from: north(0), distanceM: 5000, kind: .oneWay))
+    #expect(CoursePlanner.canPass(north(3000), from: north(0), distanceM: 5000, kind: .oneWay(to: nil)))
+}
+
+@Test func oneWayPlansReachTheChosenGoal() async {
+    let straight: CoursePlanner.Road = { from, to in [from, to] }
+    let goal = north(0).moved(3000, bearing: 1), near = north(0).moved(1500, bearing: 0.7)
+    for place in [nil, near] {
+        // 選んだ長さは使わない
+        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 500, through: place, kind: .oneWay(to: goal), road: straight)
+        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 500, through: place, kind: .oneWay(to: goal), variant: next, avoiding: first, road: straight)
+        #expect(first.count == 3 && second.count == 3)
+        for plan in first + second {
+            #expect(plan.draft.points.first == north(0) && plan.draft.points.last == goal && plan.draft.distanceM < 5000)
+            #expect(place == nil || plan.draft.points.contains(place!))
+        }
+        #expect(first[0].draft.points.count == (place == nil ? 2 : 3)) // いちばん近い道が先頭
+        #expect(first[0].draft.distanceM < first[1].draft.distanceM)
+    }
+    #expect(CoursePlanner.canPass(near, from: north(0), distanceM: 0, kind: .oneWay(to: goal)))
+    #expect(!CoursePlanner.canPass(north(-3000), from: north(0), distanceM: 0, kind: .oneWay(to: goal)))
 }
 
 @Test func plannerStopsWhenRoadsCannotBeRead() async {
