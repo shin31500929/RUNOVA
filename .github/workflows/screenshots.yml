@@ -1,0 +1,112 @@
+# 画面のスクリーンショットを撮る。このブランチでだけ動く
+name: screenshots
+on:
+  push:
+    branches: [claude/project-thread-wic42i]
+permissions:
+  contents: write # 撮った画像をこのブランチに置く
+env:
+  TEST_RUNNER_SHOTS: /tmp/shots
+jobs:
+  phone:
+    if: contains(github.event.head_commit.message, '[phone]')
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: server/go.mod, cache: false}
+      - name: DB、ビルド、シミュレーターを同時に用意する
+        run: |
+          sudo systemsetup -settimezone Asia/Tokyo >/dev/null 2>&1 || true
+          mkdir -p /tmp/shots /tmp/seed; python3 tools/screenshots/seed.py /tmp/seed
+          db() {
+            brew install -q postgresql@18 postgis xcodegen
+            export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+            initdb -D /tmp/pg -U postgres --auth=trust -E UTF8 --locale=C >/dev/null
+            pg_ctl -D /tmp/pg -o '-p 55432 -k /tmp' -l /tmp/pg.log -w start
+            createdb -h 127.0.0.1 -p 55432 -U postgres runova
+            psql -h 127.0.0.1 -p 55432 -U postgres -d runova -v ON_ERROR_STOP=1 -q < db/schema.sql
+          }
+          (set -e; db) > /tmp/db.log 2>&1 & dbjob=$!
+          id=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=[x for k,v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for x in v]
+          p=[x for x in d if x['name'].startswith('iPhone') and x['name'].endswith(' Pro')]; print((p or d)[-1]['udid'])")
+          echo "ID=$id" >> $GITHUB_ENV
+          # 起動し直さなくて済むよう、最初に起動する前に日本語にする
+          prefs=~/Library/Developer/CoreSimulator/Devices/$id/data/Library/Preferences; mkdir -p $prefs
+          defaults write $prefs/.GlobalPreferences AppleLanguages -array ja; defaults write $prefs/.GlobalPreferences AppleLocale ja_JP
+          xcrun simctl boot $id
+          xcodebuild build -quiet -project ios/RUNOVA.xcodeproj -scheme RUNOVA -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd ARCHS=arm64 -configuration Debug GOOGLE_CLIENT_ID=sample.apps.googleusercontent.com
+          wait $dbjob || { tail -40 /tmp/db.log; exit 1; }
+          (cd server && go build -o /tmp/devapi ./cmd/devapi)
+      - name: サーバーを起動し、RunCoreのテストをする
+        run: |
+          DATABASE_URL='postgres://postgres@127.0.0.1:55432/runova' JWT_SECRET="$(openssl rand -hex 32)" nohup /tmp/devapi > /tmp/api.log 2>&1 &
+          sleep 3; curl -fsS http://127.0.0.1:8080/healthz
+          (cd ios/RunCore && RUNOVA_API_URL=http://127.0.0.1:8080/v1 swift test 2>&1 | tee /tmp/test.log | grep -E "error:|recorded an issue|✘|Test run|failed" | tail -60) || true
+          python3 tools/screenshots/people.py
+      - name: 撮影
+        run: |
+          app=com.shin31500929.runova; xcrun simctl bootstatus $ID -b >/dev/null
+          xcrun simctl status_bar $ID override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          xcrun simctl install $ID /tmp/dd/Build/Products/Debug-iphonesimulator/RUNOVA.app
+          xcrun simctl privacy $ID grant location $app; xcrun simctl privacy $ID grant motion $app || true
+          xcrun simctl location $ID start --speed=3 35.6795,139.7575 35.6770,139.7545 35.6772,139.7510 35.6790,139.7470 35.6822,139.7447 35.6852,139.7427 35.6880,139.7437 35.6905,139.7467 35.6917,139.7500 35.6915,139.7545 35.6912,139.7583 35.6890,139.7600 35.6855,139.7612
+          data=$(xcrun simctl get_app_container $ID $app data)
+          export TEST_RUNNER_RUNS="$data/Library/Application Support/Runs" TEST_RUNNER_SEED=/tmp/seed
+          cd tools/screenshots && xcodegen -q
+          xcodebuild test -project Screenshots.xcodeproj -scheme Phone -destination "id=$ID" -derivedDataPath /tmp/dt
+      - if: always()
+        run: tail -30 /tmp/api.log
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          # 撮影の間にブランチが進んでいても重ならないよう、いつも最新の先頭に積む
+          for i in 1 2 3 4 5; do
+            git fetch -q origin $GITHUB_REF_NAME; git checkout -qf --detach FETCH_HEAD
+            git rm -rq --ignore-unmatch shots/phone; mkdir -p shots/phone; cp /tmp/shots/* shots/phone/
+            git add shots/phone; git commit -qm "撮影した画像（phone）"
+            git push -q origin HEAD:$GITHUB_REF_NAME && exit 0; sleep 5
+          done; exit 1
+  watch:
+    if: contains(github.event.head_commit.message, '[watch]')
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 準備
+        run: |
+          brew install xcodegen; mkdir -p /tmp/shots
+          sudo systemsetup -settimezone Asia/Tokyo || true
+          xcodebuild build -quiet -project ios/RUNOVA.xcodeproj -scheme RUNOVAWatch -configuration Debug -destination 'generic/platform=watchOS Simulator' -derivedDataPath /tmp/dd ARCHS=arm64
+          xcrun simctl list devices available
+          id=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=[x for k,v in json.load(sys.stdin)['devices'].items() if 'watchOS' in k for x in v]
+          p=[x for x in d if 'Series' in x['name']]; print((p or d)[-1]['udid'])")
+          echo "ID=$id" >> $GITHUB_ENV
+          xcrun simctl boot $id; xcrun simctl bootstatus $id -b
+          xcrun simctl spawn $id defaults write -g AppleLanguages -array ja
+          xcrun simctl spawn $id defaults write -g AppleLocale ja_JP
+          xcrun simctl shutdown $id; xcrun simctl boot $id; xcrun simctl bootstatus $id -b
+          # ヘルスケアの許可の画面は別のアプリとして動く
+          root=$(xcrun simctl getenv $id SIMULATOR_ROOT || xcrun simctl getenv $id IPHONE_SIMULATOR_ROOT)
+          ids=$(find "$root/Applications" "$root/System/Library/CoreServices" "$root/System/Library/Frameworks" "$root/System/Library/PrivateFrameworks" -maxdepth 4 \( -name '*Health*.app' -o -name '*Health*.appex' \) 2>/dev/null | while read a; do plutil -extract CFBundleIdentifier raw "$a/Info.plist"; done | sort -u | paste -sd, -)
+          echo "HEALTH=$ids"; echo "TEST_RUNNER_HEALTH=$ids" >> $GITHUB_ENV
+          app=com.shin31500929.runova.watchkitapp
+          xcrun simctl install $id "$(find /tmp/dd/Build/Products/Debug-watchsimulator -maxdepth 1 -name '*.app' | head -1)"
+          xcrun simctl privacy $id grant location $app || true
+          xcrun simctl privacy $id grant motion $app || true
+          xcrun simctl location $id start --speed=3 35.6795,139.7575 35.6770,139.7545 35.6772,139.7510 35.6790,139.7470 35.6822,139.7447 35.6852,139.7427 35.6880,139.7437 || true
+      - name: 撮影
+        run: |
+          cd tools/screenshots && xcodegen -q
+          xcodebuild test -project Screenshots.xcodeproj -scheme Watch -destination "id=$ID" -derivedDataPath /tmp/dt
+      - if: always()
+        run: |
+          mkdir -p shots/watch; rm -f shots/watch/*; cp /tmp/shots/* shots/watch/
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add shots/watch; git commit -qm "撮影した画像（watch）"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin $GITHUB_REF_NAME && git push -q origin HEAD:$GITHUB_REF_NAME && break; sleep 5; done
