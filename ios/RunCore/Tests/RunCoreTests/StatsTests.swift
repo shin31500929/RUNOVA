@@ -21,6 +21,8 @@ private func day(_ date: Date) -> String { date.formatted(.iso8601.year().month(
     #expect(weeks.map { day($0.start) } == ["2026-12-21", "2026-12-28"] && weeks.map(\.runCount) == [2, 1])
     #expect(day(weeks[1].end) == "2027-01-03") // 年をまたいでも 1 週間
     #expect(abs(weeks[0].averagePaceS! - 500 / 1.5) < 1) // ペースの単純平均（350）ではない
+    let days = weeks.map { Stats.dailyDistances(of: runs, in: $0).map { Int(($0 / 100).rounded()) } }
+    #expect(days == [[0, 0, 0, 0, 0, 0, 15], [20, 0, 0, 0, 0, 0, 0]])
 }
 
 @Test func emptyPeriodsAreIncluded() {

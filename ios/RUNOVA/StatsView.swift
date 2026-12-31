@@ -14,11 +14,11 @@ struct StatsView: View {
         let selected = shown.first { $0.key == selection } ?? shown.last!
         List {
             Section {
-                Picker("期間", selection: $unit) {
-                    ForEach(StatsUnit.allCases, id: \.self) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .listRowSeparator(.hidden)
+                unitPicker
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            Section {
                 summary(selected)
                     .listRowSeparator(.hidden)
                 chart(shown, selected: selected)
@@ -38,22 +38,44 @@ struct StatsView: View {
                 }
             }
         }
+        .listSectionSpacing(12)
+        .contentMargins(.top, 8, for: .scrollContent)
         .monospacedDigit()
         .navigationTitle("集計")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: unit) { selection = nil }
     }
 
-    private func summary(_ bucket: StatsBucket) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(unit.title(bucket)).font(.subheadline).foregroundStyle(.secondary)
-            Distance(meters: bucket.distanceM, size: .largeTitle)
-            HStack(spacing: 24) {
-                Figure(name: "平均ペース", value: "\(Format.pace(bucket.averagePaceS)) /km")
-                Figure(name: "時間", value: Format.duration(ms: bucket.movingMs))
-                Figure(name: "回数", value: "\(bucket.runCount)回")
+    private var unitPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(StatsUnit.allCases, id: \.self) { item in
+                Button { unit = item } label: {
+                    Text(item.name).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(item == unit ? Color.white : .primary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(item == unit ? Color.accentColor : .clear, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .accessibilityAddTraits(item == unit ? .isSelected : [])
             }
         }
+        .buttonStyle(.plain)
+        .padding(4)
+        .background(Color(.tertiarySystemFill), in: .capsule)
+    }
+
+    private func summary(_ bucket: StatsBucket) -> some View {
+        VStack(spacing: 8) {
+            Text(unit.title(bucket)).font(.subheadline).foregroundStyle(.secondary)
+            HeroFigure(value: Format.km(bucket.distanceM), unit: "km")
+            FigureColumns {
+                Figure(name: "平均ペース", value: Format.pace(bucket.averagePaceS), unit: "/km")
+                Figure(name: "時間", value: Format.duration(ms: bucket.movingMs))
+                Figure(name: "回数", value: "\(bucket.runCount)", unit: "回")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
     }
 
     private func chart(_ buckets: [StatsBucket], selected: StatsBucket) -> some View {

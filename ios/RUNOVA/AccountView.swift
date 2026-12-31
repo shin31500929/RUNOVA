@@ -16,7 +16,7 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 12) {
                     header
                     HStack(spacing: 10) {
                         if account != nil { Button("プロフィールを編集") { showsProfile = true } }
@@ -29,8 +29,9 @@ struct AccountView: View {
                     notices.font(.subheadline)
                 }
                 .padding([.horizontal, .top])
-                runs
+                runs.padding(.bottom)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("プロフィール")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if let account { menu(account) } }
@@ -54,20 +55,19 @@ struct AccountView: View {
     // MARK: プロフィール
 
     private var header: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             if let account {
-                HStack(spacing: 16) {
-                    AvatarView(image: account.avatar, size: 72).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let name = account.displayName { Text(name).font(.title2.bold()).lineLimit(2) }
+                VStack(spacing: 8) {
+                    AvatarView(image: account.avatar, size: 84).accessibilityHidden(true)
+                    VStack(spacing: 2) {
+                        if let name = account.displayName { Text(name).font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center) }
                         if let pace = account.defaultTargetPaceS {
                             Text("目標ペース \(Format.pace(Double(pace))) /km").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
-                    Spacer(minLength: 0)
                 }
             }
-            HStack(spacing: 0) {
+            FigureColumns {
                 figure("\(library.runs.count)", "記録")
                 if account != nil, let social {
                     NavigationLink { FollowListView(kind: .followers, social: social) } label: {
@@ -80,17 +80,18 @@ struct AccountView: View {
                     figure((library.runs.reduce(0) { $0 + $1.distanceM } / 1000).formatted(.number.precision(.fractionLength(0...1))), "km")
                 }
             }
+            .padding(.vertical, 16)
+            .card()
             .buttonStyle(.plain)
         }
     }
 
     /// isMarked なら、申請が届いている印を付ける
     private func figure(_ value: String, _ name: String, isMarked: Bool = false) -> some View {
-        Figure(name: name, value: value, alignment: .center)
-            .overlay(alignment: .topTrailing) {
-                if isMarked { Circle().fill(.red).frame(width: 8, height: 8).accessibilityLabel("申請が届いています") }
+        Figure(name: name, value: value)
+            .overlay(alignment: .top) {
+                if isMarked { Circle().fill(.red).frame(width: 8, height: 8).offset(x: 18).accessibilityLabel("申請が届いています") }
             }
-            .frame(maxWidth: .infinity)
             .contentShape(.rect)
     }
 
@@ -141,15 +142,19 @@ struct AccountView: View {
                         Spacer()
                         Text("\(month.runs.count)回 · \(Format.km(month.distanceM)) km").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal).padding(.top, 28).padding(.bottom, 4)
+                    .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 8)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
-                    ForEach(month.runs, id: \.header.id) { run in
-                        NavigationLink(value: run.header.id) {
-                            RunRow(run: run, status: sync?.status(of: run)).padding(.horizontal).padding(.vertical, 12).contentShape(.rect)
+                    VStack(spacing: 0) {
+                        ForEach(month.runs, id: \.header.id) { run in
+                            NavigationLink(value: run.header.id) {
+                                RunRow(run: run, status: sync?.status(of: run)).padding(12).contentShape(.rect)
+                            }
+                            if run.header.id != month.runs.last?.header.id { Divider().padding(.leading, 92) }
                         }
-                        if run.header.id != month.runs.last?.header.id { Divider().padding(.leading) }
                     }
+                    .card()
+                    .padding(.horizontal)
                 }
             }
             .buttonStyle(.plain)

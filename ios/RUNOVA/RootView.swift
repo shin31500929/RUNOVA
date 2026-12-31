@@ -16,7 +16,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("タイムライン", systemImage: "house", value: AppTab.timeline) { TimelineTab(social: social) }
-            Tab("走る", systemImage: "figure.run", value: AppTab.run) { RunSetupView(recorder: recorder, courses: courses, defaultPaceS: sync?.defaultTargetPaceS, isReady: sync?.isLoggedIn != false) }
+            Tab("走る", systemImage: "figure.run", value: AppTab.run) { RunSetupView(recorder: recorder, courses: courses, library: library, defaultPaceS: sync?.defaultTargetPaceS, isReady: sync?.isLoggedIn != false) }
             Tab("プロフィール", systemImage: "person.crop.circle", value: AppTab.profile) { AccountView(library: library, sync: sync, social: social) }
                 .badge(social?.follows?.requests.count ?? 0) // 届いたフォローの申請
         }
