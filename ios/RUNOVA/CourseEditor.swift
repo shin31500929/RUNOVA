@@ -2,7 +2,7 @@ import MapKit
 import RunCore
 import SwiftUI
 
-/// スタートと、距離か時間を選ぶと、ルートの案が 3 つできる。希望を書けば AI が読んで加える。
+/// 周回か片道か、スタートと、距離か時間を選ぶと、ルートの案が 3 つできる。希望を書けば AI が読んで加える。
 /// 選んだ案は、そのまま使うか、地図をタップして手で直す。はじめから自分で描くこともできる
 struct CourseEditor: View {
     private enum Stage { case conditions, choosing, drawing }
@@ -19,6 +19,10 @@ struct CourseEditor: View {
     @State private var pin: Coordinate?
     /// 作るルートの長さ。時間なら、目標ペースで進む距離にする
     @State private var length: Goal
+    @State private var isOneWay = false
+    /// 片道のゴールを地図で選ぶ。false なら、長さに合わせて決める
+    @State private var picksGoal = false
+    @State private var goal: Coordinate?
     @State private var wish = ""
 
     @State private var plans: [CoursePlan] = []
@@ -90,6 +94,7 @@ struct CourseEditor: View {
                 switch stage {
                 case .conditions:
                     if !startsHere, let pin { dot(pin, .green, "スタート") }
+                    if needsGoal, let goal { dot(goal, .red, "ゴール") }
                 case .choosing:
                     // 選んでいない案も薄く出し、違いを見られるようにする
                     ForEach(plans.filter { $0.id != chosenID }) { plan in
@@ -114,7 +119,10 @@ struct CourseEditor: View {
                 guard making == nil, let place = proxy.convert(tapped, from: .global) else { return }
                 let point = Coordinate(lat: place.latitude, lon: place.longitude)
                 switch stage {
-                case .conditions: (pin, startsHere, problem) = (point, false, nil)
+                case .conditions:
+                    problem = nil
+                    // スタートを地図で選ぶときは、先にスタートを置く
+                    if needsGoal, startsHere || pin != nil { goal = point } else { (pin, startsHere) = (point, false) }
                 case .choosing: break
                 case .drawing: add(point)
                 }
@@ -166,8 +174,12 @@ struct CourseEditor: View {
     }
 
     @ViewBuilder private var conditionsPanel: some View {
-        hint(startsHere ? "現在地から出て、戻ってくるルートを作ります。地図をタップすると、そこをスタートにします"
-            : pin == nil ? "地図をタップして、スタートを置いてください" : "置いた地点から出て、戻ってくるルートを作ります")
+        Picker("ルートの種類", selection: $isOneWay) {
+            Text("周回").tag(false)
+            Text("片道").tag(true)
+        }
+        .pickerStyle(.segmented)
+        hint(conditionsHint)
         conditions
         if let reason = CourseAI.problem {
             Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -183,6 +195,17 @@ struct CourseEditor: View {
             .controlSize(.large)
             .disabled(!canMake)
         Button("自分で描く", systemImage: "hand.draw") { startDrawing() }.font(.subheadline)
+    }
+
+    private var needsGoal: Bool { isOneWay && picksGoal }
+    private var kind: CoursePlanner.Kind { isOneWay ? .oneWay(to: picksGoal ? goal : nil) : .loop }
+
+    private var conditionsHint: String {
+        if !startsHere, pin == nil { return "地図をタップして、スタートを置いてください" }
+        if needsGoal { return goal == nil ? "地図をタップして、ゴールを置いてください" : "ゴールまでの、道の違うルートを作ります。地図をタップすると、ゴールを変えられます" }
+        let from = startsHere ? "現在地" : "置いた地点"
+        return (isOneWay ? "\(from)から出る片道のルートを、ゴールを変えて作ります" : "\(from)から出て、戻ってくるルートを作ります")
+            + (startsHere ? "。地図をタップすると、そこをスタートにします" : "")
     }
 
     @ViewBuilder private var choosingPanel: some View {
@@ -257,40 +280,64 @@ struct CourseEditor: View {
 
     /// スタートと長さ
     private var conditions: some View {
-        HStack(alignment: .top) {
-            condition("スタート") {
-                Picker("スタート", selection: Binding(get: { startsHere }, set: { choose(startsHere: $0) })) {
-                    Text("現在地").tag(true)
-                    Text("地図で選ぶ").tag(false)
-                }
-            }
-            condition("決め方") {
-                Picker("決め方", selection: Binding(get: { isDistance }, set: { length.target = $0 ? .distance(meters: 5000) : .duration(seconds: 1800) })) {
-                    Text("距離").tag(true)
-                    Text("時間").tag(false)
-                }
-            }
-            switch length.target {
-            case .distance(let meters):
-                condition("距離") {
-                    Picker("距離", selection: Binding(get: { Int(meters) }, set: { length.target = .distance(meters: Double($0)) })) {
-                        ForEach(options(from: 500, through: 42_000, by: 500, including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
+        VStack(spacing: 8) {
+            // 片道は項目が多いため、2 段に分ける
+            if isOneWay {
+                HStack(alignment: .top) {
+                    startCondition
+                    condition("ゴール") {
+                        Picker("ゴール", selection: Binding(get: { picksGoal }, set: { (picksGoal, problem) = ($0, nil) })) {
+                            Text("長さに合わせる").tag(false)
+                            Text("地図で選ぶ").tag(true)
+                        }
                     }
                 }
-            case .duration(let seconds):
-                condition("時間（約\(Format.km(length.distanceM)) km）") {
-                    Picker("時間", selection: Binding(get: { seconds }, set: { length.target = .duration(seconds: $0) })) {
-                        ForEach(options(from: 300, through: 18_000, by: 300, including: seconds), id: \.self) { Text("\($0 / 60)分").tag($0) }
-                    }
+                if !picksGoal { HStack(alignment: .top) { lengthConditions } }
+            } else {
+                HStack(alignment: .top) {
+                    startCondition
+                    lengthConditions
                 }
             }
         }
         .pickerStyle(.menu)
     }
 
+    private var startCondition: some View {
+        condition("スタート") {
+            Picker("スタート", selection: Binding(get: { startsHere }, set: { choose(startsHere: $0) })) {
+                Text("現在地").tag(true)
+                Text("地図で選ぶ").tag(false)
+            }
+        }
+    }
+
+    @ViewBuilder private var lengthConditions: some View {
+        condition("決め方") {
+            Picker("決め方", selection: Binding(get: { isDistance }, set: { length.target = $0 ? .distance(meters: 5000) : .duration(seconds: 1800) })) {
+                Text("距離").tag(true)
+                Text("時間").tag(false)
+            }
+        }
+        switch length.target {
+        case .distance(let meters):
+            condition("距離") {
+                Picker("距離", selection: Binding(get: { Int(meters) }, set: { length.target = .distance(meters: Double($0)) })) {
+                    ForEach(options(from: 500, through: 42_000, by: 500, including: Int(meters)), id: \.self) { Text("\(Format.km(Double($0))) km").tag($0) }
+                }
+            }
+        case .duration(let seconds):
+            condition("時間（約\(Format.km(length.distanceM)) km）") {
+                Picker("時間", selection: Binding(get: { seconds }, set: { length.target = .duration(seconds: $0) })) {
+                    ForEach(options(from: 300, through: 18_000, by: 300, including: seconds), id: \.self) { Text("\($0 / 60)分").tag($0) }
+                }
+            }
+        }
+    }
+
     private func condition(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
         VStack(spacing: 0) {
-            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             picker().fixedSize()
         }
         .frame(maxWidth: .infinity)
@@ -308,7 +355,7 @@ struct CourseEditor: View {
         problem = nil
     }
 
-    private var canMake: Bool { startsHere || pin != nil }
+    private var canMake: Bool { (startsHere || pin != nil) && (!needsGoal || goal != nil) }
 
     // MARK: 自動で作る
 
@@ -327,14 +374,19 @@ struct CourseEditor: View {
         guard let start = another ? source?.start : startsHere ? here : pin else {
             return problem = "現在地がわかりません。スタートを「地図で選ぶ」にして、地図をタップしてください"
         }
+        if !another, needsGoal, let goal, !(50...42_195).contains(start.distance(to: goal)) {
+            return problem = "ゴールは、スタートから50m以上、42km以内に置いてください"
+        }
+        let kind = kind
         let wish = wish.trimmingCharacters(in: .whitespacesAndNewlines)
         // 希望に「5km」や「30分」と書いてあれば、選んだ長さもそれに合わせる
         if !another, let written = CoursePlanner.target(in: wish) { length.target = written }
-        let distance = min(42_195, max(500, length.distanceM))
+        // ゴールが決まっていれば、長さはスタートからの距離で決まる
+        let distance = if needsGoal, let goal { start.distance(to: goal) } else { min(42_195, max(500, length.distanceM)) }
         making = Task {
             defer { if !Task.isCancelled { making = nil } }
             let request: CourseMaker.Request
-            if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, from: start) }
+            if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, kind: kind, from: start) }
             guard !Task.isCancelled else { return }
             let (made, next) = await CourseMaker.plans(for: request, from: start, variant: another ? nextVariant : 0, avoiding: another ? plans : [])
             guard !Task.isCancelled else { return }
@@ -402,7 +454,7 @@ private struct CoursePlanCard: View {
             }
             .frame(height: 84)
             .padding(8)
-            Text("\(Self.directions[plan.direction])まわり").font(.subheadline.weight(.semibold))
+            Text(Self.directions[plan.direction] + (plan.draft.isLoop ? "まわり" : "へ片道")).font(.subheadline.weight(.semibold))
             Distance(meters: plan.draft.distanceM, size: .title3)
             VStack(spacing: 2) {
                 Text("約\(Int((plan.draft.distanceM / 1000 * Double(paceS) / 60).rounded()))分")
