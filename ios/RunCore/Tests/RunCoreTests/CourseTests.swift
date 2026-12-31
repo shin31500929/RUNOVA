@@ -89,11 +89,11 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
         return [from, middle, to]
     }
     for variant in 0..<6 {
-        let draft = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: nil, variant: variant, road: winding).draft)
+        let draft = try #require(await CoursePlanner.course(from: start, distanceM: 5000, through: nil, variant: variant, road: winding).draft)
         #expect(abs(draft.distanceM - 5000) <= 250 && draft.isLoop && draft.canSave && draft.points.count == 4)
 
         let place = north(900)
-        let passing = try #require(await CoursePlanner.loop(from: start, distanceM: 5000, through: place, variant: variant, road: winding).draft)
+        let passing = try #require(await CoursePlanner.course(from: start, distanceM: 5000, through: place, variant: variant, road: winding).draft)
         #expect(abs(passing.distanceM - 5000) <= 250 && passing.points.contains(place) && passing.isLoop)
     }
     #expect(CoursePlanner.canPass(north(900), from: start, distanceM: 5000))
@@ -119,6 +119,27 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
             #expect(!(first[(index + 1)...] + second).contains(where: plan.resembles))
         }
     }
+}
+
+@Test func oneWayPlansEndAway() async {
+    // 直線の 1.5 倍の道のりになる道
+    let winding: CoursePlanner.Road = { from, to in
+        let bearing = from.bearing(to: to), half = from.distance(to: to) / 2
+        return [from, from.moved(half, bearing: bearing).moved(half * sqrt(1.5 * 1.5 - 1), bearing: bearing + .pi / 2), to]
+    }
+    for place in [nil, north(900)] {
+        let (first, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay, road: winding)
+        let (second, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: place, kind: .oneWay, variant: next, avoiding: first, road: winding)
+        #expect(first.count == 3 && second.count == 3)
+        for plan in first + second {
+            let goal = plan.draft.points.last!
+            #expect(abs(plan.draft.distanceM - 5000) <= 250 && !plan.draft.isLoop && goal.distance(to: north(0)) > 1500)
+            #expect(place == nil || plan.draft.points.contains(place!))
+            #expect(plan.direction == (Int((north(0).bearing(to: goal) / (.pi / 4)).rounded()) + 8) % 8)
+        }
+    }
+    // 戻らない分、遠い場所も通れる
+    #expect(CoursePlanner.canPass(north(3000), from: north(0), distanceM: 5000, kind: .oneWay))
 }
 
 @Test func plannerStopsWhenRoadsCannotBeRead() async {

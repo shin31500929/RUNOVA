@@ -8,6 +8,7 @@ import RunCore
 struct CourseMaker {
     struct Request: Equatable {
         var distanceM: Double
+        var kind = CoursePlanner.Kind.loop
         var name = ""
         var placeName: String?
         var place: Coordinate?
@@ -16,8 +17,8 @@ struct CourseMaker {
     }
 
     /// 希望の文章を AI に読ませ、場所を地図で探す。AI が答えられなければ、長さだけで作る
-    static func request(for wish: String, distanceM: Double, from start: Coordinate) async -> Request {
-        var request = Request(distanceM: distanceM)
+    static func request(for wish: String, distanceM: Double, kind: CoursePlanner.Kind, from start: Coordinate) async -> Request {
+        var request = Request(distanceM: distanceM, kind: kind)
         guard !wish.isEmpty, CourseAI.problem == nil, #available(iOS 26.0, *) else { return request }
         let idea: CourseAI.Idea
         do { idea = try await CourseAI.idea(for: wish) } catch {
@@ -28,7 +29,7 @@ struct CourseMaker {
         request.name = idea.name
         guard let query = idea.place else { return request }
         let found = await places(matching: query, near: start, within: request.distanceM)
-        if let place = found.first(where: { CoursePlanner.canPass($0.at, from: start, distanceM: request.distanceM) }) {
+        if let place = found.first(where: { CoursePlanner.canPass($0.at, from: start, distanceM: request.distanceM, kind: kind) }) {
             (request.placeName, request.place) = (place.name, place.at)
         } else {
             request.note = found.isEmpty ? "近くに「\(query)」が見つからず、長さだけで作りました" : "「\(query)」までは距離が合わず、長さだけで作りました"
@@ -37,7 +38,7 @@ struct CourseMaker {
     }
 
     static func plans(for request: Request, from start: Coordinate, variant: Int, avoiding shown: [CoursePlan]) async -> (plans: [CoursePlan], next: Int) {
-        await CoursePlanner.plans(from: start, distanceM: request.distanceM, through: request.place, variant: variant, avoiding: shown) {
+        await CoursePlanner.plans(from: start, distanceM: request.distanceM, through: request.place, kind: request.kind, variant: variant, avoiding: shown) {
             try await roadWaitingForTurn(from: $0, to: $1)
         }
     }

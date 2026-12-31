@@ -2,7 +2,7 @@ import MapKit
 import RunCore
 import SwiftUI
 
-/// スタートと、距離か時間を選ぶと、ルートの案が 3 つできる。希望を書けば AI が読んで加える。
+/// 周回か片道か、スタートと、距離か時間を選ぶと、ルートの案が 3 つできる。希望を書けば AI が読んで加える。
 /// 選んだ案は、そのまま使うか、地図をタップして手で直す。はじめから自分で描くこともできる
 struct CourseEditor: View {
     private enum Stage { case conditions, choosing, drawing }
@@ -19,6 +19,7 @@ struct CourseEditor: View {
     @State private var pin: Coordinate?
     /// 作るルートの長さ。時間なら、目標ペースで進む距離にする
     @State private var length: Goal
+    @State private var kind = CoursePlanner.Kind.loop
     @State private var wish = ""
 
     @State private var plans: [CoursePlan] = []
@@ -166,8 +167,13 @@ struct CourseEditor: View {
     }
 
     @ViewBuilder private var conditionsPanel: some View {
-        hint(startsHere ? "現在地から出て、戻ってくるルートを作ります。地図をタップすると、そこをスタートにします"
-            : pin == nil ? "地図をタップして、スタートを置いてください" : "置いた地点から出て、戻ってくるルートを作ります")
+        Picker("ルートの種類", selection: $kind) {
+            Text("周回").tag(CoursePlanner.Kind.loop)
+            Text("片道").tag(CoursePlanner.Kind.oneWay)
+        }
+        .pickerStyle(.segmented)
+        hint(startsHere ? "現在地から\(kindText)ルートを作ります。地図をタップすると、そこをスタートにします"
+            : pin == nil ? "地図をタップして、スタートを置いてください" : "置いた地点から\(kindText)ルートを作ります")
         conditions
         if let reason = CourseAI.problem {
             Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -184,6 +190,8 @@ struct CourseEditor: View {
             .disabled(!canMake)
         Button("自分で描く", systemImage: "hand.draw") { startDrawing() }.font(.subheadline)
     }
+
+    private var kindText: String { kind == .loop ? "出て、戻ってくる" : "別の場所まで行く、片道の" }
 
     @ViewBuilder private var choosingPanel: some View {
         HStack {
@@ -334,7 +342,7 @@ struct CourseEditor: View {
         making = Task {
             defer { if !Task.isCancelled { making = nil } }
             let request: CourseMaker.Request
-            if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, from: start) }
+            if another, let source { request = source.request } else { request = await CourseMaker.request(for: wish, distanceM: distance, kind: kind, from: start) }
             guard !Task.isCancelled else { return }
             let (made, next) = await CourseMaker.plans(for: request, from: start, variant: another ? nextVariant : 0, avoiding: another ? plans : [])
             guard !Task.isCancelled else { return }
@@ -402,7 +410,7 @@ private struct CoursePlanCard: View {
             }
             .frame(height: 84)
             .padding(8)
-            Text("\(Self.directions[plan.direction])まわり").font(.subheadline.weight(.semibold))
+            Text(Self.directions[plan.direction] + (plan.draft.isLoop ? "まわり" : "へ片道")).font(.subheadline.weight(.semibold))
             Distance(meters: plan.draft.distanceM, size: .title3)
             VStack(spacing: 2) {
                 Text("約\(Int((plan.draft.distanceM / 1000 * Double(paceS) / 60).rounded()))分")

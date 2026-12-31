@@ -1,9 +1,16 @@
 import Foundation
 
-/// 距離と通りたい場所から、スタートに戻るルートを作る。実際の道は road で調べる
+/// 距離と通りたい場所から、スタートに戻るルートや、片道のルートを作る。実際の道は road で調べる
 public enum CoursePlanner {
     /// 道がなければ nil。通信などで調べられなければ投げる
     public typealias Road = @Sendable (_ from: Coordinate, _ to: Coordinate) async throws -> [Coordinate]?
+
+    public enum Kind: Sendable, Equatable {
+        /// スタートに戻る
+        case loop
+        /// 戻らない。ゴールは長さに合わせて決める
+        case oneWay
+    }
 
     /// 道のりは、直線で結んだ長さよりこのくらい長い。最初の見当に使い、実際の道のりを見て直す
     private static let detour = 1.3
@@ -24,15 +31,15 @@ public enum CoursePlanner {
         return number(before: "m|ﾒｰﾄﾙ").map { .distance(meters: $0) }
     }
 
-    /// その場所を通って戻っても、希望の距離に収まるか
-    public static func canPass(_ place: Coordinate, from start: Coordinate, distanceM: Double) -> Bool {
+    /// その場所を通っても、希望の距離に収まるか。周回なら戻る分も入れる
+    public static func canPass(_ place: Coordinate, from start: Coordinate, distanceM: Double, kind: Kind = .loop) -> Bool {
         let away = start.distance(to: place)
-        return away >= 50 && away * 2 * detour <= distanceM
+        return away >= 50 && away * (kind == .loop ? 2 : 1) * detour <= distanceM
     }
 
     /// 地図に描く形の違う案を、多くて count 件作る。同じ道の重なりが短い順。
     /// 結果の next を次の variant に渡すと別の案になる。shown（いま見せている案）と似たものは出さない
-    public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int = 0,
+    public static func plans(from start: Coordinate, distanceM: Double, through place: Coordinate?, kind: Kind = .loop, variant: Int = 0,
                              avoiding shown: [CoursePlan] = [], count: Int = 3, road: @escaping Road) async -> (plans: [CoursePlan], next: Int) {
         var good: [CoursePlan] = [], poor: [CoursePlan] = []
         var next = variant, isDown = false
@@ -44,7 +51,7 @@ public enum CoursePlanner {
             let made = await withTaskGroup(of: (Int, CoursePlan?, Bool).self) { group in
                 for variant in variants {
                     group.addTask {
-                        let (draft, failed) = await loop(from: start, distanceM: distanceM, through: place, variant: variant, road: road)
+                        let (draft, failed) = await course(from: start, distanceM: distanceM, through: place, kind: kind, variant: variant, road: road)
                         return (variant, draft.map(CoursePlan.init), failed)
                     }
                 }
@@ -78,16 +85,30 @@ public enum CoursePlanner {
         return [first, second]
     }
 
+    /// スタートの後に通る地点。最後がゴール
+    private static func stops(from start: Coordinate, lengthM: Double, through place: Coordinate?, kind: Kind, variant: Int) -> [Coordinate] {
+        switch kind {
+        case .loop: return corners(from: start, lengthM: lengthM, through: place, variant: variant) + [start]
+        case .oneWay:
+            guard let place else { return [start.moved(lengthM, bearing: Double(variant) * 137.5 * .pi / 180)] }
+            // 場所を過ぎてから、来た方へは戻らずに、残りの長さだけ進む
+            let angles: [Double] = [0, 70, -70, 35, -35, 105, -105]
+            let bearing = start.bearing(to: place) + angles[variant % angles.count] * .pi / 180
+            let rest = lengthM - start.distance(to: place)
+            return rest > 0 ? [place, place.moved(rest, bearing: bearing)] : [place]
+        }
+    }
+
     /// 道が見つからなければ nil。希望の距離に合わないときは、いちばん近いものを返す。failed は、道を調べられなかったとき
-    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: @escaping Road) async -> (draft: CourseDraft?, failed: Bool) {
+    static func course(from start: Coordinate, distanceM: Double, through place: Coordinate?, kind: Kind = .loop, variant: Int, road: @escaping Road) async -> (draft: CourseDraft?, failed: Bool) {
         var best: CourseDraft?
         func error(_ draft: CourseDraft) -> Double { abs(draft.distanceM - distanceM) / distanceM }
         var length = distanceM / detour
         for tolerance in tolerances {
             guard !Task.isCancelled else { return (nil, false) }
-            let corners = corners(from: start, lengthM: length, through: place, variant: variant)
+            let stops = stops(from: start, lengthM: length, through: place, kind: kind, variant: variant)
             let made: CourseDraft?
-            do { made = try await connect([start] + corners + [start], through: place, road: road) } catch { return (best, true) }
+            do { made = try await connect([start] + stops, through: place, road: road) } catch { return (best, true) }
             guard let draft = made, draft.distanceM > 0 else { break }
             if best.map({ error(draft) < error($0) }) ?? true { best = draft }
             if error(draft) <= tolerance { break }
@@ -119,7 +140,7 @@ public struct CoursePlan: Identifiable, Sendable {
     public let draft: CourseDraft
     /// 同じ道を 2 度通る区間の長さ（片道分）
     public let overlapM: Double
-    /// スタートから最も遠い地点の方角。北から東回りに 0〜7（45 度ごと）
+    /// 周回ならスタートから最も遠い地点、片道ならゴールの方角。北から東回りに 0〜7（45 度ごと）
     public let direction: Int
     private let samples: [Coordinate]
 
@@ -132,7 +153,7 @@ public struct CoursePlan: Identifiable, Sendable {
         // 続けて走る前後は、近くて当たり前なので比べない
         let repeated = samples.indices.filter { i in samples.indices.contains { abs($0 - i) > 3 && samples[$0].isWithin(12, of: samples[i]) } }
         overlapM = Double(repeated.count) * Self.stepM / 2
-        if let start = samples.first, let far = samples.max(by: { start.distance(to: $0) < start.distance(to: $1) }) {
+        if let start = samples.first, let far = draft.isLoop ? samples.max(by: { start.distance(to: $0) < start.distance(to: $1) }) : samples.last {
             direction = (Int((start.bearing(to: far) / (.pi / 4)).rounded()) + 8) % 8
         } else {
             direction = 0
