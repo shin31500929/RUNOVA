@@ -48,24 +48,20 @@ struct CourseSection: View {
     }
 
     private func card(title: String, detail: String, showsPlus: Bool = false, @ViewBuilder map: () -> some View) -> some View {
-        map()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .frame(height: 190)
-            .overlay(alignment: .bottom) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.title3.bold()).lineLimit(1)
-                        Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    Spacer()
-                    if showsPlus { Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.white, .tint) }
+        VStack(spacing: 0) {
+            map().allowsHitTesting(false).accessibilityHidden(true).frame(height: 140)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.title3.bold()).lineLimit(1)
+                    Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial)
+                Spacer()
+                if showsPlus { Image(systemName: "plus.circle.fill").font(.largeTitle).foregroundStyle(.white, .tint) }
             }
-            .contentShape(.rect)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .contentShape(.rect)
     }
 }
 

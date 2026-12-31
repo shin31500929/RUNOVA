@@ -122,16 +122,16 @@ private func north(_ meters: Double) -> Coordinate { Coordinate(lat: 35 + meters
 }
 
 @Test func plannerStopsWhenRoadsCannotBeRead() async {
-    // 10 回調べたところで、使えなくなる
+    // 7 回調べたところで、使えなくなる
     actor Limit {
         var calls = 0
-        func use() throws { calls += 1; if calls > 10 { throw CancellationError() } }
+        func use() throws { calls += 1; if calls > 7 { throw CancellationError() } }
     }
     let limit = Limit()
     let road: CoursePlanner.Road = { from, to in try await limit.use(); return [from, to] }
     let (plans, _) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, road: road)
     #expect(!plans.isEmpty)
-    #expect(await limit.calls <= 13)
+    #expect(await limit.calls <= 9)
     let (none, next) = await CoursePlanner.plans(from: north(0), distanceM: 5000, through: nil, variant: 3, road: road)
     #expect(none.isEmpty && next == 3)
 }

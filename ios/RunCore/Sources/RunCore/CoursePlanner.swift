@@ -37,7 +37,9 @@ public enum CoursePlanner {
         var good: [CoursePlan] = [], poor: [CoursePlan] = []
         var next = variant, isDown = false
         // 海や川で道がつながらない向きや、似た形になる向きがあれば、次の向きで補う
-        for _ in 0..<4 where good.count < count && !isDown {
+        for turn in 0..<4 where good.count < count && !isDown {
+            // 長く待たせないよう、数がそろっていれば、質のための作り直しは 1 度だけにする
+            if turn > 1, good.count + poor.count >= count { break }
             let variants = next..<(next + count - good.count)
             let made = await withTaskGroup(of: (Int, CoursePlan?, Bool).self) { group in
                 for variant in variants {
@@ -53,11 +55,12 @@ public enum CoursePlanner {
             isDown = made.contains { $0.2 }
             next = variants.upperBound
             for plan in made.sorted(by: { $0.0 < $1.0 }).compactMap(\.1) where !(shown + good + poor).contains(where: plan.resembles) {
-                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerances.last! { good.append(plan) } else { poor.append(plan) }
+                if abs(plan.draft.distanceM - distanceM) <= distanceM * tolerances.last!, plan.overlapM <= distanceM * 0.2 { good.append(plan) } else { poor.append(plan) }
             }
         }
-        // 足りなければ、距離の合わない案のうち近いもので補う
-        poor.sort { abs($0.draft.distanceM - distanceM) < abs($1.draft.distanceM - distanceM) }
+        // 足りなければ、距離の合わない案や、ほとんど往復になる案のうち、ましなもので補う
+        func fault(_ plan: CoursePlan) -> Double { abs(plan.draft.distanceM - distanceM) + plan.overlapM }
+        poor.sort { fault($0) < fault($1) }
         let plans = (good + poor.prefix(count - good.count)).sorted { $0.overlapM < $1.overlapM }
         // 1 つもできなければ、もう一度試せるように進めない
         return (plans, plans.isEmpty && isDown ? variant : next)
@@ -76,7 +79,7 @@ public enum CoursePlanner {
     }
 
     /// 道が見つからなければ nil。希望の距離に合わないときは、いちばん近いものを返す。failed は、道を調べられなかったとき
-    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: Road) async -> (draft: CourseDraft?, failed: Bool) {
+    static func loop(from start: Coordinate, distanceM: Double, through place: Coordinate?, variant: Int, road: @escaping Road) async -> (draft: CourseDraft?, failed: Bool) {
         var best: CourseDraft?
         func error(_ draft: CourseDraft) -> Double { abs(draft.distanceM - distanceM) / distanceM }
         var length = distanceM / detour
@@ -93,12 +96,17 @@ public enum CoursePlanner {
         return (best, false)
     }
 
-    private static func connect(_ points: [Coordinate], through place: Coordinate?, road: Road) async throws -> CourseDraft? {
+    private static func connect(_ points: [Coordinate], through place: Coordinate?, road: @escaping Road) async throws -> CourseDraft? {
         var draft = CourseDraft()
-        for point in points {
-            guard let leg = draft.add(point, searchesRoad: true) else { continue }
-            guard let path = try await road(leg.from, point), path.count > 1 else { return nil }
-            draft.resolve(leg.id, road: path)
+        let legs = points.compactMap { point in draft.add(point, searchesRoad: true).map { (id: $0.id, from: $0.from, to: point) } }
+        // 待つ時間が短くなるよう、同時に調べる
+        let roads = try await withThrowingTaskGroup(of: (UUID, [Coordinate]?).self) { group in
+            for leg in legs { group.addTask { (leg.id, try await road(leg.from, leg.to)) } }
+            return try await group.reduce(into: [(UUID, [Coordinate]?)]()) { $0.append($1) }
+        }
+        for (id, path) in roads {
+            guard let path, path.count > 1 else { return nil }
+            draft.resolve(id, road: path)
         }
         draft.trimSpurs(keeping: place)
         return draft
