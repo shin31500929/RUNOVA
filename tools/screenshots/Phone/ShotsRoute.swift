@@ -122,3 +122,4 @@ final class Shots: XCTestCase {
         tap("このルートにする"); Thread.sleep(forTimeInterval: 1); app.alerts.buttons["保存"].tap(); snap("f12-selected", wait: 5)
     }
 }
+// 1798748940
