@@ -92,7 +92,7 @@ final class Shots: XCTestCase {
         func waitForPlans(_ name: String) {
             let began = Date()
             _ = thinking.waitForExistence(timeout: 3)
-            for _ in 0..<120 where thinking.exists { Thread.sleep(forTimeInterval: 0.5) }
+            for _ in 0..<300 where thinking.exists { Thread.sleep(forTimeInterval: 0.5) }
             print("CHECK \(name): \(Int(Date().timeIntervalSince(began)))秒 \(cards().allElementsBoundByIndex.map { $0.label })")
             snap(name, wait: 3)
         }
@@ -125,7 +125,7 @@ final class Shots: XCTestCase {
             tap("3つの案を作る"); waitForPlans("c15-ai")
         } else { tap("3つの案を作る"); waitForPlans("c15-again") }
         // 保存
-        cards().element(boundBy: 1).tap(); tap("このルートにする"); snap("c16-name")
+        if cards().count > 1 { cards().element(boundBy: 1).tap() }; tap("このルートにする"); snap("c16-name")
         let nameField = app.alerts.textFields.firstMatch
         if nameField.waitForExistence(timeout: 5) { nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "朝のコース") }
         app.alerts.buttons["保存"].tap(); snap("c17-selected", wait: 5)

@@ -59,7 +59,8 @@ jobs:
           cd tools/screenshots && xcodegen -q
           xcodebuild test -project Screenshots.xcodeproj -scheme Phone -destination "id=$ID" -derivedDataPath /tmp/dt
       - if: always()
-        run: tail -30 /tmp/api.log
+        run: |
+          xcrun simctl spawn $ID log show --last 20m --style compact --info --predicate 'subsystem == "com.shin31500929.runova"' | tail -150
       - if: always()
         run: |
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
