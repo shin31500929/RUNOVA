@@ -595,7 +595,7 @@ components:
         score_total: { type: [integer, 'null'] }
         route:
           type: [array, 'null']
-          description: 途切れるごとに分けた線。点は [緯度, 経度]。出発地と到着地のまわり（200m 以上）は含めず、点も間引く。見せる部分がなければ null
+          description: 途切れるごとに分けた線。点は [緯度, 経度]。点は間引く。自分の走行では全体、ほかの人の走行では出発地と到着地のまわり（200m 以上）を除いた部分。見せる部分がなければ null
           items:
             type: array
             minItems: 2

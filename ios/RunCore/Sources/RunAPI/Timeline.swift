@@ -17,7 +17,7 @@ public struct Post: Decodable, Sendable, Identifiable, Equatable {
     public let movingMs: Int
     public let avgPaceS: Double?
     public let scoreTotal: Int?
-    /// 途切れるごとに分けた線。点は [緯度, 経度]。出発地と到着地のまわりは、サーバーが除いてある
+    /// 途切れるごとに分けた線。点は [緯度, 経度]。ほかの人の走行では、出発地と到着地のまわりをサーバーが除いてある
     public let route: [[[Double]]]?
 
     public var id: UUID { runId }
